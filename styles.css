@@ -2405,6 +2405,513 @@ h1, h2, h3, h4 {
   filter: grayscale(100%) contrast(1.3);
 }
 
+/* ==================== GOOGLE CAST LAUNCHER & STATUS PILLS ==================== */
+google-cast-launcher:not(:defined) {
+  display: none !important;
+}
+
+google-cast-launcher.cast-launcher-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--bg-ghost);
+  border: 1px solid var(--border-ghost);
+  cursor: pointer;
+  flex-shrink: 0;
+  --connected-color: var(--gold);
+  --disconnected-color: var(--text-main);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+google-cast-launcher.cast-launcher-btn:hover {
+  background: var(--bg-ghost-hover);
+  border-color: var(--border-strong);
+}
+
+google-cast-launcher.cast-launcher-btn:active {
+  transform: scale(0.94);
+}
+
+.cast-status-pill,
+.tv-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.78rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+}
+
+.cast-status-pill {
+  background: var(--green-bg);
+  border-color: var(--green-text);
+  color: var(--green-text);
+}
+
+.tv-status-pill.live {
+  background: var(--green-bg);
+  border-color: rgba(126, 240, 194, 0.38);
+  color: var(--green-text);
+}
+
+.tv-status-pill.waiting {
+  background: rgba(244, 197, 66, 0.14);
+  border-color: var(--border-subtle);
+  color: var(--gold);
+}
+
+[data-theme="nordic-paper"] .tv-status-pill.waiting {
+  background: rgba(27, 77, 62, 0.1);
+  color: #1b4d3e;
+}
+
+.tv-status-pill.disconnected {
+  background: var(--crimson-pill-bg);
+  border-color: rgba(214, 40, 57, 0.48);
+  color: var(--crimson-pill-text);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* ==================== TV DISPLAY & GOOGLE CAST RECEIVER MODE ==================== */
+html.tv-mode-early #theme-switcher,
+html.tv-mode-early #cast-launcher,
+html.tv-mode-early #tv-view-btn,
+html.tv-mode-early #print-sheet-btn,
+html.tv-mode-early #rules-btn,
+html.tv-mode-early #header-undo-btn,
+html.tv-mode-early #toggle-log-btn,
+html.tv-mode-early #fullscreen-btn,
+html.tv-mode-early #music-btn,
+html.tv-mode-early #sound-toggle-btn,
+html.tv-mode-early #new-game-btn,
+html.tv-mode-early #cast-status-pill,
+body.tv-mode #theme-switcher,
+body.tv-mode #cast-launcher,
+body.tv-mode #tv-view-btn,
+body.tv-mode #print-sheet-btn,
+body.tv-mode #rules-btn,
+body.tv-mode #header-undo-btn,
+body.tv-mode #toggle-log-btn,
+body.tv-mode #fullscreen-btn,
+body.tv-mode #music-btn,
+body.tv-mode #sound-toggle-btn,
+body.tv-mode #new-game-btn,
+body.tv-mode #cast-status-pill,
+body.tv-mode #unwrap-form,
+body.tv-mode #bonus-keep-btn,
+body.tv-mode #finale-new-game-btn,
+body.tv-mode .steal-btn,
+body.tv-mode .edit-gift-btn,
+body.tv-mode .history-toggle-btn,
+body.tv-mode .card-corner-actions,
+body.tv-mode #music-modal,
+body.tv-mode #print-modal,
+body.tv-mode #rules-modal,
+body.tv-mode #edit-gift-modal {
+  display: none !important;
+}
+
+body.tv-mode {
+  --tv-safe-y: clamp(24px, 4vh, 48px);
+  --tv-safe-x: clamp(32px, 4vw, 64px);
+  cursor: default;
+  user-select: none;
+}
+
+/* Chromecast GPU smoothness: disable backdrop-filter, heavy drop-shadows, and extra snow layers */
+body.tv-mode .topbar,
+body.tv-mode .modal-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.tv-mode .snow-front,
+body.tv-mode .snow-crystals {
+  display: none !important;
+}
+
+body.tv-mode .snow-back {
+  opacity: 0.36;
+  animation-duration: 52s;
+}
+
+body.tv-mode .frame-corner,
+body.tv-mode .frame-cane-bl,
+body.tv-mode .frame-cane-br,
+body.tv-mode .card-mistletoe-top,
+body.tv-mode .hero-cane,
+body.tv-mode .brand-logo {
+  filter: none !important;
+}
+
+body.tv-mode .card,
+body.tv-mode .tv-spotlight,
+body.tv-mode .gift-card,
+body.tv-mode .toast {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+[data-theme="nordic-paper"] body.tv-mode .card,
+[data-theme="nordic-paper"] body.tv-mode .tv-spotlight,
+[data-theme="nordic-paper"] body.tv-mode .gift-card {
+  box-shadow: 0 6px 18px rgba(24, 36, 32, 0.08);
+}
+
+/* Overscan-safe TV Header & Container */
+body.tv-mode .topbar {
+  background: var(--bg-card-solid);
+  padding: var(--tv-safe-y) var(--tv-safe-x) 0.5rem;
+}
+
+body.tv-mode .topbar-inner {
+  max-width: 100%;
+  padding: 0.25rem 0;
+}
+
+body.tv-mode .app-container {
+  max-width: 100%;
+  padding: 0.65rem var(--tv-safe-x) var(--tv-safe-y);
+}
+
+/* Keep decorative corner ornaments inside the overscan safe zone & behind content */
+body.tv-mode .festive-frame {
+  z-index: 0;
+}
+
+body.tv-mode .frame-tl {
+  top: calc(var(--tv-safe-y) + 52px);
+  left: var(--tv-safe-x);
+  width: 72px;
+  height: 72px;
+  opacity: 0.45;
+}
+
+body.tv-mode .frame-tr {
+  top: calc(var(--tv-safe-y) + 52px);
+  right: var(--tv-safe-x);
+  width: 72px;
+  height: 72px;
+  opacity: 0.45;
+}
+
+body.tv-mode .frame-cane-bl {
+  bottom: var(--tv-safe-y);
+  left: var(--tv-safe-x);
+  width: 34px;
+  height: 46px;
+  opacity: 0.5;
+}
+
+body.tv-mode .frame-cane-br {
+  bottom: var(--tv-safe-y);
+  right: var(--tv-safe-x);
+  width: 34px;
+  height: 46px;
+  opacity: 0.5;
+}
+
+body.tv-mode .toast-container {
+  top: auto;
+  bottom: var(--tv-safe-y);
+}
+
+/* TV Idle / Setup Welcome Splash */
+.tv-welcome-wrap {
+  min-height: calc(100vh - var(--tv-safe-y, 32px) * 2 - 86px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem 0;
+}
+
+.tv-welcome-card {
+  width: min(760px, 100%);
+  text-align: center;
+  padding: 2rem 2.5rem 2.25rem;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-spotlight);
+}
+
+.tv-welcome-illustration {
+  width: 205px;
+  height: 124px;
+  margin: 0;
+}
+
+.tv-welcome-eyebrow {
+  margin: 0.65rem 0 0.4rem;
+}
+
+.tv-welcome-title {
+  margin: 0;
+  font-size: clamp(2.8rem, 5.2vw, 4.2rem);
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.tv-welcome-title .accent {
+  color: var(--brand-title-color);
+}
+
+.tv-welcome-sub {
+  margin: 0.45rem 0 1.45rem;
+  font-size: clamp(1.05rem, 1.8vw, 1.35rem);
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.tv-welcome-status-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.65rem 1.35rem;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1.5px solid var(--border-strong);
+  color: var(--gold);
+  font-size: clamp(0.95rem, 1.5vw, 1.12rem);
+  font-weight: 800;
+}
+
+/* TV Spotlight & Turn Callout */
+body.tv-mode .tv-spotlight {
+  padding: 0.9rem 1.35rem;
+  margin-top: 0.25rem !important;
+  margin-bottom: 0.72rem;
+  gap: 1rem;
+}
+
+body.tv-mode .giant-number {
+  min-width: 72px;
+  height: 72px;
+  font-size: 2.2rem;
+  border-radius: 17px;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.22);
+}
+
+body.tv-mode .spotlight-title {
+  font-size: clamp(1.5rem, 2.5vw, 2.15rem);
+}
+
+.tv-turn-callout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.42rem;
+  text-align: right;
+}
+
+.tv-turn-prompt {
+  font-size: clamp(0.98rem, 1.45vw, 1.18rem);
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.tv-turn-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Wrapped TV Number Strip (zero horizontal scrollbar) */
+body.tv-mode .number-strip {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  padding: 0.1rem 0 0.35rem;
+  margin-bottom: 0.68rem;
+  gap: 0.38rem;
+}
+
+body.tv-mode .num-tile {
+  min-width: 58px;
+  padding: 0.34rem 0.54rem;
+  border-radius: 11px;
+  gap: 0.14rem;
+}
+
+body.tv-mode .num-tile-id {
+  font-size: 0.9rem;
+}
+
+body.tv-mode .tile-svg {
+  width: 19px;
+  height: 19px;
+}
+
+body.tv-mode .tile-dot {
+  margin: 6px 0;
+}
+
+body.tv-mode .number-strip[data-player-density="medium"] .num-tile {
+  min-width: 50px;
+  padding: 0.28rem 0.44rem;
+}
+
+body.tv-mode .number-strip[data-player-density="compact"] .num-tile {
+  min-width: 44px;
+  padding: 0.22rem 0.36rem;
+}
+
+/* Adaptive Gift Grid Density on TV (1-8 large, 9-16 medium, 17+ compact) */
+body.tv-mode .gifts-grid {
+  transition: gap 0.2s ease;
+}
+
+body.tv-mode .gifts-grid[data-density="large"] {
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 0.85rem;
+}
+
+body.tv-mode .gifts-grid[data-density="large"] .gift-card {
+  padding: 0.95rem 1.05rem;
+  gap: 0.6rem;
+}
+
+body.tv-mode .gifts-grid[data-density="large"] .gift-icon-box {
+  width: 50px;
+  height: 50px;
+  padding: 8px;
+}
+
+body.tv-mode .gifts-grid[data-density="large"] .gift-title {
+  font-size: 1.15rem;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .gift-card {
+  padding: 0.72rem 0.82rem;
+  border-radius: 15px;
+  gap: 0.48rem;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .gift-icon-box {
+  width: 42px;
+  height: 42px;
+  padding: 7px;
+  border-radius: 11px;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .gift-title {
+  font-size: 1.02rem;
+  line-height: 1.18;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .owner-banner {
+  padding: 0.36rem 0.56rem;
+  border-radius: 10px;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .owner-num-badge {
+  font-size: 0.95rem;
+  min-width: 30px;
+  padding: 0.12rem 0.48rem;
+}
+
+body.tv-mode .gifts-grid[data-density="medium"] .pip {
+  width: 10px;
+  height: 10px;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] {
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 0.5rem;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .gift-card {
+  padding: 0.58rem 0.68rem;
+  border-radius: 13px;
+  gap: 0.4rem;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .gift-icon-box {
+  width: 34px;
+  height: 34px;
+  padding: 5px;
+  border-radius: 9px;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .gift-title {
+  font-size: 0.92rem;
+  line-height: 1.15;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .owner-banner {
+  padding: 0.28rem 0.46rem;
+  border-radius: 9px;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .owner-num-badge {
+  font-size: 0.86rem;
+  min-width: 26px;
+  padding: 0.1rem 0.4rem;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .pill {
+  font-size: 0.72rem;
+  padding: 0.18rem 0.48rem;
+}
+
+body.tv-mode .gifts-grid[data-density="compact"] .pip {
+  width: 9px;
+  height: 9px;
+}
+
+/* TV Finale tweaks */
+.finale-tv-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+body.tv-mode .finale-hero {
+  padding: 1.15rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+body.tv-mode .finale-crest {
+  width: 96px;
+  height: 68px;
+}
+
+body.tv-mode .awards-grid {
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+body.tv-mode .award-card {
+  padding: 0.85rem 1rem;
+}
+
+body.tv-mode .results-table th,
+body.tv-mode .results-table td {
+  padding: 0.58rem 0.85rem;
+}
+
 /* Dedicated Print Stylesheet (5 x 6 = 30 cards per Letter / A4 page) */
 @media print {
   @page {

@@ -561,9 +561,9 @@
         totalPlayers: state.playerCount,
         currentChainLength: state.currentChainLength,
         longestStealChain: state.longestStealChain,
-        canUndo: state.undoStack.length > 0
+        canUndo: Array.isArray(state.undoStack) && state.undoStack.length > 0
       },
-      eventLog: state.eventLog.slice(-40),
+      eventLog: Array.isArray(state.eventLog) ? state.eventLog.slice(-40) : [],
       lastEvent: state.lastEvent,
       awards: state.phase === 'finished' ? computeAwards(state) : []
     };

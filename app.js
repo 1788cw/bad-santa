@@ -4,6 +4,18 @@
   const STORAGE_KEY = 'badsanta_browser_game_v2';
   const THEME_KEY = 'badsanta_theme_v1';
 
+  const urlParams = new URLSearchParams(window.location.search || '');
+  const isCastReceiver = Boolean(window.BAD_SANTA_CAST_RECEIVER);
+  const isTvMode = Boolean(window.BAD_SANTA_TV_MODE || isCastReceiver || urlParams.get('view') === 'tv');
+
+  if (isTvMode) {
+    document.documentElement.classList.remove('tv-mode-early');
+    document.body.classList.add('tv-mode');
+    if (isCastReceiver) {
+      document.body.classList.add('cast-receiver-mode');
+    }
+  }
+
   const appEl = document.getElementById('app');
   const brandLogoEl = document.getElementById('brand-logo');
   const snowCrystalsEl = document.getElementById('snow-crystals');
@@ -12,6 +24,11 @@
   const headerPills = document.getElementById('game-header-pills');
   const pillProgress = document.getElementById('pill-progress');
   const pillRule = document.getElementById('pill-rule');
+  const tvStatusPill = document.getElementById('tv-status-pill');
+  const tvStatusText = document.getElementById('tv-status-text');
+  const castStatusPill = document.getElementById('cast-status-pill');
+  const castStatusText = document.getElementById('cast-status-text');
+  const tvViewBtn = document.getElementById('tv-view-btn');
   const headerUndoBtn = document.getElementById('header-undo-btn');
   const printSheetBtn = document.getElementById('print-sheet-btn');
   const rulesBtn = document.getElementById('rules-btn');
@@ -68,10 +85,13 @@
     unwrapIcon: 'gift',
     showIconPicker: false,
     editIcon: 'gift',
-    expandedHistoryIds: new Set()
+    expandedHistoryIds: new Set(),
+    tvStatusKind: 'waiting',
+    tvStatusLabel: 'Waiting for host…'
   };
 
   function getFocusable(container) {
+    if (!container) return [];
     return Array.from(
       container.querySelectorAll(
         'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -80,6 +100,7 @@
   }
 
   function openDialog(modalEl, focusTarget = null) {
+    if (isTvMode || !modalEl) return;
     ui.modalOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     ui.activeModal = modalEl;
     modalEl.classList.remove('hidden');
@@ -90,7 +111,7 @@
   }
 
   function closeDialog(modalEl) {
-    if (modalEl.classList.contains('hidden')) return;
+    if (!modalEl || modalEl.classList.contains('hidden')) return;
     modalEl.classList.add('hidden');
     if (ui.activeModal === modalEl) {
       ui.activeModal = null;
@@ -110,6 +131,34 @@
     return String(n);
   }
 
+  function setTvStatus(kind = 'waiting', label = 'Waiting for host…') {
+    ui.tvStatusKind = kind;
+    ui.tvStatusLabel = label;
+    if (tvStatusPill) {
+      tvStatusPill.classList.remove('waiting', 'live', 'disconnected');
+      tvStatusPill.classList.add(kind);
+    }
+    if (tvStatusText) {
+      tvStatusText.textContent = label;
+    }
+    const welcomeStatus = document.getElementById('tv-welcome-status');
+    if (welcomeStatus) {
+      welcomeStatus.textContent =
+        kind === 'disconnected'
+          ? label
+          : 'Waiting for host to start the game…';
+    }
+  }
+
+  function playStandaloneSfx(cue) {
+    if (!cue) return;
+    if (!isTvMode && window.BadSantaCast?.isCasting()) {
+      window.BadSantaCast.sendSfx(cue, window.BadSantaSound?.isEnabled() ?? true);
+      return;
+    }
+    window.BadSantaSound?.play(cue);
+  }
+
   function loadSavedTheme() {
     try {
       const saved = localStorage.getItem(THEME_KEY);
@@ -124,20 +173,27 @@
     if (!Icons.THEMES.some((t) => t.id === themeId)) return;
     ui.theme = themeId;
     document.documentElement.setAttribute('data-theme', themeId);
-    try {
-      localStorage.setItem(THEME_KEY, themeId);
-    } catch {
-      // ignore
-    }
-    if (broadcast && channel) {
+    if (!isCastReceiver) {
       try {
-        channel.postMessage({ type: 'theme', theme: themeId });
+        localStorage.setItem(THEME_KEY, themeId);
       } catch {
         // ignore
       }
     }
-    renderThemeSwitcher();
-    if (ui.view?.phase === 'setup') {
+    if (broadcast && !isTvMode) {
+      if (channel) {
+        try {
+          channel.postMessage({ type: 'theme', theme: themeId });
+        } catch {
+          // ignore
+        }
+      }
+      window.BadSantaCast?.sendTheme(themeId);
+    }
+    if (themeSwitcherEl && !isTvMode) {
+      renderThemeSwitcher();
+    }
+    if (!isTvMode && ui.view?.phase === 'setup') {
       document.querySelectorAll('.theme-card-btn').forEach((btn) =>
         btn.classList.toggle('active', btn.dataset.themeId === themeId)
       );
@@ -145,6 +201,7 @@
   }
 
   function renderThemeSwitcher() {
+    if (!themeSwitcherEl) return;
     themeSwitcherEl.innerHTML = Icons.THEMES.map(
       (t) => `
         <button
@@ -162,12 +219,14 @@
     ).join('');
   }
 
-  themeSwitcherEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-theme-id]');
-    if (!btn) return;
-    applyTheme(btn.dataset.themeId);
-    window.BadSantaSound?.chime();
-  });
+  if (themeSwitcherEl && !isTvMode) {
+    themeSwitcherEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-theme-id]');
+      if (!btn) return;
+      applyTheme(btn.dataset.themeId);
+      playStandaloneSfx('chime');
+    });
+  }
 
   function loadPersistedState() {
     try {
@@ -186,6 +245,7 @@
   }
 
   function savePersistedState(state) {
+    if (isTvMode) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -204,6 +264,11 @@
   }
 
   function showToast(message, variant = 'default', iconKey = 'sparkle', duration = 3800) {
+    if (!toastContainer) return;
+    const maxVisible = isTvMode ? 1 : 2;
+    while (toastContainer.children.length >= maxVisible) {
+      toastContainer.firstElementChild?.remove();
+    }
     const div = document.createElement('div');
     div.className = `toast ${variant !== 'default' ? `toast-${variant}` : ''}`;
     div.innerHTML = `${icon(iconKey)}<span>${escapeHtml(message)}</span>`;
@@ -215,22 +280,28 @@
     }, duration);
   }
 
-  function commitState(nextRawState, highlightEvent = null, { broadcast = true } = {}) {
+  function resolveEventSfx(evt, prevPhase, nextPhase) {
+    if (evt) {
+      if (evt.type === 'gift_stolen') return 'steal';
+      if (evt.type === 'gift_frozen') return 'freeze';
+      if (evt.type === 'gift_unwrapped') return 'unwrap';
+      if (evt.type === 'final_swap' || evt.type === 'game_finished') return 'fanfare';
+      if (evt.type === 'game_started' || evt.type === 'final_bonus_started') return 'chime';
+    }
+    if (prevPhase && prevPhase !== 'finished' && nextPhase === 'finished') {
+      return 'fanfare';
+    }
+    return null;
+  }
+
+  function commitState(nextRawState, highlightEvent = null, { broadcast = true, silentSfx = false } = {}) {
+    if (!nextRawState || typeof nextRawState !== 'object') return;
+    if (!Array.isArray(nextRawState.undoStack)) nextRawState.undoStack = [];
     const prevPhase = ui.view?.phase || null;
     ui.rawState = nextRawState;
     ui.view = Engine.serializeState(nextRawState);
 
-    if (broadcast) {
-      savePersistedState(nextRawState);
-      if (channel) {
-        try {
-          channel.postMessage({ type: 'state', rawState: nextRawState, highlightEvent });
-        } catch {
-          // ignore
-        }
-      }
-    }
-
+    let sfxCue = null;
     const evt = highlightEvent || ui.view.lastEvent;
     if (evt && evt.id && evt.id !== ui.lastEventId) {
       const wasInitial = ui.lastEventId === null;
@@ -241,25 +312,52 @@
         const evtIcon = evt.meta?.icon || 'sparkle';
         if (evt.type === 'gift_stolen') {
           showToast(evt.message, 'steal', 'steal', 4400);
-          window.BadSantaSound?.steal();
         } else if (evt.type === 'gift_frozen') {
           showToast(evt.message, 'frost', 'freeze', 4800);
-          window.BadSantaSound?.freeze();
         } else if (evt.type === 'gift_unwrapped') {
           showToast(evt.message, 'default', evtIcon, 3600);
-          window.BadSantaSound?.unwrap();
         } else if (evt.type === 'final_swap' || evt.type === 'game_finished') {
           showToast(evt.message, 'default', 'crown', 5000);
-          window.BadSantaSound?.fanfare();
         } else if (evt.type === 'game_started' || evt.type === 'final_bonus_started') {
           showToast(evt.message, 'default', evtIcon, 4000);
-          window.BadSantaSound?.chime();
         }
+        sfxCue = resolveEventSfx(evt, prevPhase, ui.view.phase);
+      }
+    } else if (prevPhase && prevPhase !== 'finished' && ui.view.phase === 'finished') {
+      sfxCue = 'fanfare';
+    }
+
+    if (broadcast && !isTvMode) {
+      savePersistedState(nextRawState);
+      if (channel) {
+        try {
+          channel.postMessage({ type: 'state', rawState: nextRawState, highlightEvent });
+        } catch {
+          // ignore
+        }
+      }
+      window.BadSantaCast?.syncState(nextRawState, {
+        theme: ui.theme,
+        highlightEvent,
+        sfx: sfxCue,
+        soundEnabled: window.BadSantaSound?.isEnabled() ?? true
+      });
+    }
+
+    if (!silentSfx && sfxCue) {
+      if (isTvMode) {
+        window.BadSantaSound?.play(sfxCue);
+      } else if (!window.BadSantaCast?.isCasting()) {
+        window.BadSantaSound?.play(sfxCue);
       }
     }
 
-    if (prevPhase !== 'finished' && ui.view.phase === 'finished') {
-      window.BadSantaSound?.fanfare();
+    if (isTvMode && ui.tvStatusKind !== 'disconnected') {
+      if (ui.view.phase === 'setup') {
+        setTvStatus('waiting', ui.tvStatusLabel || 'Waiting for host…');
+      } else {
+        setTvStatus('live', 'Live on TV');
+      }
     }
 
     render();
@@ -271,6 +369,13 @@
         commitState(e.data.rawState, e.data.highlightEvent || null, { broadcast: false });
       } else if (e.data?.type === 'theme' && e.data.theme) {
         applyTheme(e.data.theme, { broadcast: false });
+      } else if (e.data?.type === 'request_state' && !isTvMode && ui.rawState) {
+        try {
+          channel.postMessage({ type: 'theme', theme: ui.theme });
+          channel.postMessage({ type: 'state', rawState: ui.rawState, highlightEvent: null });
+        } catch {
+          // ignore
+        }
       }
     };
   }
@@ -293,24 +398,46 @@
     const inGame = s && (s.phase === 'playing' || s.phase === 'final_bonus');
     const isFinished = s && s.phase === 'finished';
 
-    headerPills.classList.toggle('hidden', !inGame);
-    headerUndoBtn.classList.toggle('hidden', !(inGame || isFinished));
-    toggleLogBtn.classList.toggle('hidden', !inGame);
-    newGameBtn.classList.toggle('hidden', !(inGame || isFinished));
+    if (headerPills) {
+      headerPills.classList.toggle('hidden', isTvMode ? !(inGame || isFinished) : !inGame);
+    }
 
-    headerUndoBtn.innerHTML = icon('undo');
-    toggleLogBtn.innerHTML = icon('log');
-    toggleLogBtn.classList.toggle('active', ui.showLog);
-    toggleLogBtn.setAttribute('aria-pressed', ui.showLog ? 'true' : 'false');
-    newGameBtn.innerHTML = icon('refresh');
+    if (isTvMode) {
+      if (tvStatusPill) tvStatusPill.classList.remove('hidden');
+      if (castStatusPill) castStatusPill.classList.add('hidden');
+    } else {
+      if (tvStatusPill) tvStatusPill.classList.add('hidden');
+      headerUndoBtn?.classList.toggle('hidden', !(inGame || isFinished));
+      toggleLogBtn?.classList.toggle('hidden', !inGame);
+      newGameBtn?.classList.toggle('hidden', !(inGame || isFinished));
+
+      if (headerUndoBtn) headerUndoBtn.innerHTML = icon('undo');
+      if (toggleLogBtn) {
+        toggleLogBtn.innerHTML = icon('log');
+        toggleLogBtn.classList.toggle('active', ui.showLog);
+        toggleLogBtn.setAttribute('aria-pressed', ui.showLog ? 'true' : 'false');
+      }
+      if (newGameBtn) newGameBtn.innerHTML = icon('refresh');
+    }
 
     if (s) {
-      pillProgress.innerHTML = `${icon('gift')}<span>${s.stats.openedCount} / ${s.playerCount}</span>`;
-      pillRule.innerHTML =
-        s.settings.maxStealsPerGift > 0
-          ? `${icon('freeze')}<span>Max ${s.settings.maxStealsPerGift}</span>`
-          : `${icon('flame')}<span>∞</span>`;
-      headerUndoBtn.disabled = !s.stats.canUndo;
+      if (pillProgress) {
+        pillProgress.innerHTML =
+          isFinished
+            ? `${icon('crown')}<span>Final Results</span>`
+            : s.phase === 'final_bonus'
+            ? `${icon('crown')}<span>Bonus Turn</span>`
+            : `${icon('gift')}<span>${s.stats.openedCount} / ${s.playerCount}</span>`;
+      }
+      if (pillRule) {
+        pillRule.innerHTML =
+          s.settings.maxStealsPerGift > 0
+            ? `${icon('freeze')}<span>Max ${s.settings.maxStealsPerGift}</span>`
+            : `${icon('flame')}<span>∞</span>`;
+      }
+      if (headerUndoBtn) {
+        headerUndoBtn.disabled = !s.stats.canUndo;
+      }
     }
   }
 
@@ -319,12 +446,51 @@
     if (!ui.view) return;
 
     if (ui.view.phase === 'setup') {
-      renderSetup();
+      if (isTvMode) {
+        renderTvWelcome();
+      } else {
+        renderSetup();
+      }
     } else if (ui.view.phase === 'playing' || ui.view.phase === 'final_bonus') {
       renderGameBoard();
     } else {
       renderFinale();
     }
+  }
+
+  // ==================== TV IDLE / WELCOME SPLASH ====================
+  function renderTvWelcome() {
+    const statusMessage =
+      ui.tvStatusKind === 'disconnected'
+        ? ui.tvStatusLabel
+        : 'Waiting for host to start the game…';
+
+    appEl.innerHTML = `
+      <div class="tv-welcome-wrap">
+        <section class="tv-welcome-card card ornament-host">
+          <div class="card-mistletoe-top" aria-hidden="true">${Icons.SVGS.mistletoeSprig}</div>
+          <div class="candy-stripe-trim" aria-hidden="true"></div>
+
+          <div class="hero-ornament-row">
+            <span class="hero-cane">${Icons.SVGS.candyCane}</span>
+            <div class="hero-illustration tv-welcome-illustration">${Icons.SVGS.heroGifts}</div>
+            <span class="hero-cane right">${Icons.SVGS.candyCane}</span>
+          </div>
+
+          <div class="tv-welcome-eyebrow">
+            <span class="pill pill-gold">${icon('sparkle')} Ready to Play</span>
+          </div>
+
+          <h1 class="tv-welcome-title"><span class="accent">Bad Santa</span></h1>
+          <p class="tv-welcome-sub">Live Party Tracker &amp; Gift Steal Board</p>
+
+          <div class="tv-welcome-status-bar">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="tv-welcome-status">${escapeHtml(statusMessage)}</span>
+          </div>
+        </section>
+      </div>
+    `;
   }
 
   // ==================== SETUP SCREEN ====================
@@ -477,7 +643,7 @@
       const btn = e.target.closest('[data-theme-id]');
       if (!btn) return;
       applyTheme(btn.dataset.themeId);
-      window.BadSantaSound?.chime();
+      playStandaloneSfx('chime');
     });
 
     document.getElementById('setup-form').addEventListener('submit', (e) => {
@@ -522,6 +688,16 @@
       ? 'Next: Player 1 Bonus'
       : 'Final Turn';
 
+    const gridDensity =
+      s.gifts.length >= 17 ? 'compact' : s.gifts.length >= 9 ? 'medium' : 'large';
+    const playerDensity =
+      s.playerCount > 18 ? 'compact' : s.playerCount > 12 ? 'medium' : 'normal';
+    const tvActionPrompt = isBonus
+      ? 'Keep gift or swap with any unfrozen gift'
+      : isRobbed
+      ? 'Steal another gift or unwrap a new one'
+      : 'Unwrap a new gift or steal an open one';
+
     appEl.innerHTML = `
       <section class="${spotlightCls} ornament-host" style="margin-top:0.5rem">
         <div class="card-mistletoe-top" aria-hidden="true">${Icons.SVGS.mistletoeSprig}</div>
@@ -546,7 +722,19 @@
         </div>
 
         ${
-          isBonus
+          isTvMode
+            ? `
+            <div class="tv-turn-callout">
+              <div class="tv-turn-prompt">${escapeHtml(tvActionPrompt)}</div>
+              <div class="tv-turn-meta">
+                <span class="pill pill-gold">${icon('gift')} ${
+                  s.stats.wrappedRemaining > 0
+                    ? `${s.stats.wrappedRemaining} wrapped left`
+                    : 'All gifts opened'
+                }</span>
+              </div>
+            </div>`
+            : isBonus
             ? `
             <div>
               <button id="bonus-keep-btn" class="btn btn-gold btn-xl" type="button">
@@ -602,7 +790,7 @@
         }
       </section>
 
-      <section class="number-strip" aria-label="Players 1 to ${s.playerCount}">
+      <section class="number-strip" data-player-density="${playerDensity}" aria-label="Players 1 to ${s.playerCount}">
         ${s.players
           .map((p) => {
             const held = p.giftId ? s.gifts.find((g) => g.id === p.giftId) : null;
@@ -626,7 +814,7 @@
           .join('')}
       </section>
 
-      <div class="board-layout ${ui.showLog ? '' : 'wide'}">
+      <div class="board-layout ${!isTvMode && ui.showLog ? '' : 'wide'}">
         <section>
           ${
             s.gifts.length === 0
@@ -636,7 +824,7 @@
                 <h2 style="margin:0;font-size:1.5rem">Player 1 is up first</h2>
               </div>`
               : `
-              <div class="gifts-grid">
+              <div class="gifts-grid" data-density="${gridDensity}">
                 ${s.gifts
                   .map((g) => {
                     const maxSteals = s.settings.maxStealsPerGift;
@@ -651,7 +839,7 @@
                             return `<span class="${cls}"></span>`;
                           }).join('')
                         : `<span style="font-size:0.82rem">${g.stealCount}</span>`;
-                    const showHistory = ui.expandedHistoryIds.has(g.id);
+                    const showHistory = !isTvMode && ui.expandedHistoryIds.has(g.id);
 
                     const justUpdated = ui.lastChangedGiftId === g.id;
                     return `
@@ -661,6 +849,10 @@
                           <div style="flex:1;min-width:0">
                             <h3 class="gift-title">${escapeHtml(g.title)}</h3>
                           </div>
+                          ${
+                            isTvMode
+                              ? ''
+                              : `
                           <div class="card-corner-actions">
                             <button
                               class="micro-btn history-toggle-btn"
@@ -681,7 +873,8 @@
                             >
                               ${icon('edit')}
                             </button>
-                          </div>
+                          </div>`
+                          }
                         </div>
 
                         <div class="owner-banner">
@@ -720,7 +913,7 @@
                         }
 
                         ${
-                          g.canBeStolen
+                          !isTvMode && g.canBeStolen
                             ? `<button class="btn ${isBonus ? 'btn-gold' : 'btn-primary'} btn-block steal-btn" data-gift-id="${escapeHtml(g.id)}" type="button">
                                  ${isBonus ? `${icon('crown')} Swap` : `${icon('steal')} Steal`}
                                </button>`
@@ -734,7 +927,7 @@
         </section>
 
         ${
-          ui.showLog
+          !isTvMode && ui.showLog
             ? `
             <aside class="card feed-card">
               <h3 class="inline-heading" style="margin:0 0 0.7rem;font-size:0.96rem">${icon('log')} Log</h3>
@@ -756,13 +949,28 @@
       </div>
     `;
 
+    if (isTvMode) {
+      if (ui.lastChangedGiftId) {
+        requestAnimationFrame(() => {
+          const updatedEl = appEl.querySelector('.gift-card.just-updated');
+          if (!updatedEl) return;
+          const rect = updatedEl.getBoundingClientRect();
+          const inView = rect.top >= 80 && rect.bottom <= window.innerHeight - 24;
+          if (!inView) {
+            updatedEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        });
+      }
+      return;
+    }
+
     const unwrapInput = document.getElementById('unwrap-title-input');
     if (
       unwrapInput &&
-      editModal.classList.contains('hidden') &&
-      rulesModal.classList.contains('hidden') &&
-      printModal.classList.contains('hidden') &&
-      musicModal.classList.contains('hidden')
+      (!editModal || editModal.classList.contains('hidden')) &&
+      (!rulesModal || rulesModal.classList.contains('hidden')) &&
+      (!printModal || printModal.classList.contains('hidden')) &&
+      (!musicModal || musicModal.classList.contains('hidden'))
     ) {
       unwrapInput.focus();
     }
@@ -857,10 +1065,14 @@
           <div class="finale-crest" style="margin:0">${Icons.SVGS.finaleCrest}</div>
           <span class="hero-cane right">${Icons.SVGS.candyCane}</span>
         </div>
-        <h1 style="margin:0.25rem 0 0.9rem;font-size:clamp(2rem,4vw,2.8rem)">That's a Wrap!</h1>
-        <button id="finale-new-game-btn" class="btn btn-gold btn-xl" type="button">
-          ${icon('refresh')} New Game
-        </button>
+        <h1 style="margin:0.25rem 0 0.75rem;font-size:clamp(2rem,4vw,2.8rem)">That's a Wrap!</h1>
+        ${
+          isTvMode
+            ? `<p class="finale-tv-sub">Final Standings &amp; Party Awards</p>`
+            : `<button id="finale-new-game-btn" class="btn btn-gold btn-xl" type="button">
+                 ${icon('refresh')} New Game
+               </button>`
+        }
       </section>
 
       ${
@@ -930,7 +1142,7 @@
       </section>
     `;
 
-    document.getElementById('finale-new-game-btn').addEventListener('click', resetGame);
+    document.getElementById('finale-new-game-btn')?.addEventListener('click', resetGame);
   }
 
   // ==================== HOLIDAY MUSIC PLAYER MODAL ====================
@@ -1171,25 +1383,27 @@
     closeDialog(printModal);
   }
 
-  printSheetBtn.addEventListener('click', openPrintModal);
-  printModalClose.addEventListener('click', closePrintModal);
-  printModal.addEventListener('click', (e) => {
-    if (e.target === printModal) closePrintModal();
-  });
-  printCountInput.addEventListener('input', () => {
-    const v = Number(printCountInput.value);
-    if (v >= 2 && v <= 60) renderPrintSheet(v);
-  });
-  printCountInput.addEventListener('blur', () => {
-    const clamped = Math.max(2, Math.min(60, Number(printCountInput.value) || 2));
-    printCountInput.value = clamped;
-    renderPrintSheet(clamped);
-  });
-  printBwCheckbox.addEventListener('change', () => renderPrintSheet(printCountInput.value));
-  triggerPrintBtn.addEventListener('click', () => {
-    renderPrintSheet(printCountInput.value);
-    window.print();
-  });
+  if (!isTvMode) {
+    printSheetBtn?.addEventListener('click', openPrintModal);
+    printModalClose?.addEventListener('click', closePrintModal);
+    printModal?.addEventListener('click', (e) => {
+      if (e.target === printModal) closePrintModal();
+    });
+    printCountInput?.addEventListener('input', () => {
+      const v = Number(printCountInput.value);
+      if (v >= 2 && v <= 60) renderPrintSheet(v);
+    });
+    printCountInput?.addEventListener('blur', () => {
+      const clamped = Math.max(2, Math.min(60, Number(printCountInput.value) || 2));
+      printCountInput.value = clamped;
+      renderPrintSheet(clamped);
+    });
+    printBwCheckbox?.addEventListener('change', () => renderPrintSheet(printCountInput.value));
+    triggerPrintBtn?.addEventListener('click', () => {
+      renderPrintSheet(printCountInput.value);
+      window.print();
+    });
+  }
 
   // ==================== RULES POPUP MODAL ====================
   function getActiveRuleSettings() {
@@ -1278,12 +1492,14 @@
     closeDialog(rulesModal);
   }
 
-  rulesBtn.addEventListener('click', openRulesModal);
-  rulesModalClose.addEventListener('click', closeRulesModal);
-  rulesModalOk.addEventListener('click', closeRulesModal);
-  rulesModal.addEventListener('click', (e) => {
-    if (e.target === rulesModal) closeRulesModal();
-  });
+  if (!isTvMode) {
+    rulesBtn?.addEventListener('click', openRulesModal);
+    rulesModalClose?.addEventListener('click', closeRulesModal);
+    rulesModalOk?.addEventListener('click', closeRulesModal);
+    rulesModal?.addEventListener('click', (e) => {
+      if (e.target === rulesModal) closeRulesModal();
+    });
+  }
 
   // ==================== EDIT GIFT MODAL ====================
   function openEditModal(gift) {
@@ -1309,82 +1525,71 @@
     closeDialog(editModal);
   }
 
-  editGiftIconGrid.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-icon]');
-    if (!btn) return;
-    ui.editIcon = btn.dataset.icon;
-    editGiftIconGrid.querySelectorAll('.icon-choice').forEach((b) =>
-      b.classList.toggle('selected', b === btn)
-    );
-  });
+  if (!isTvMode) {
+    editGiftIconGrid?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-icon]');
+      if (!btn) return;
+      ui.editIcon = btn.dataset.icon;
+      editGiftIconGrid.querySelectorAll('.icon-choice').forEach((b) =>
+        b.classList.toggle('selected', b === btn)
+      );
+    });
 
-  editForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const id = editGiftId.value;
-    const title = editGiftName.value.trim();
-    if (!id || !title) return;
-    try {
-      Engine.editGift(ui.rawState, { giftId: id, title, icon: ui.editIcon });
-      closeEditModal();
-      commitState(ui.rawState);
-      showToast('Gift updated!', 'default', 'check');
-    } catch (err) {
-      showToast(err.message, 'error', 'robbed');
-    }
-  });
-
-  editCloseBtn.addEventListener('click', closeEditModal);
-  document.getElementById('edit-gift-cancel').addEventListener('click', closeEditModal);
-  editModal.addEventListener('click', (e) => {
-    if (e.target === editModal) closeEditModal();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab' && ui.activeModal) {
-      const focusables = getFocusable(ui.activeModal);
-      if (focusables.length > 0) {
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+    editForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = editGiftId.value;
+      const title = editGiftName.value.trim();
+      if (!id || !title) return;
+      try {
+        Engine.editGift(ui.rawState, { giftId: id, title, icon: ui.editIcon });
+        closeEditModal();
+        commitState(ui.rawState);
+        showToast('Gift updated!', 'default', 'check');
+      } catch (err) {
+        showToast(err.message, 'error', 'robbed');
       }
-      return;
-    }
-    if (e.key === 'Escape') {
-      closeEditModal();
-      closeRulesModal();
-      closePrintModal();
-      closeMusicModal();
-      return;
-    }
-    const tag = (e.target && e.target.tagName) || '';
-    if (e.key === '?' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
-      if (rulesModal.classList.contains('hidden')) openRulesModal();
-      else closeRulesModal();
-    }
-  });
+    });
+
+    editCloseBtn?.addEventListener('click', closeEditModal);
+    document.getElementById('edit-gift-cancel')?.addEventListener('click', closeEditModal);
+    editModal?.addEventListener('click', (e) => {
+      if (e.target === editModal) closeEditModal();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && ui.activeModal) {
+        const focusables = getFocusable(ui.activeModal);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        closeEditModal();
+        closeRulesModal();
+        closePrintModal();
+        closeMusicModal();
+        return;
+      }
+      const tag = (e.target && e.target.tagName) || '';
+      if (e.key === '?' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && rulesModal) {
+        if (rulesModal.classList.contains('hidden')) openRulesModal();
+        else closeRulesModal();
+      }
+    });
+  }
 
   // ==================== HEADER ACTIONS ====================
-  headerUndoBtn.addEventListener('click', () => {
-    try {
-      Engine.undoLastAction(ui.rawState);
-      commitState(ui.rawState, ui.rawState.lastEvent);
-      showToast('Undid last move', 'default', 'undo');
-    } catch (err) {
-      showToast(err.message, 'error', 'robbed');
-    }
-  });
-
-  toggleLogBtn.addEventListener('click', () => {
-    ui.showLog = !ui.showLog;
-    render();
-  });
-
   function resetGame() {
+    if (isTvMode) return;
     if (ui.view && ui.view.phase !== 'finished') {
       if (!window.confirm('End the current game and start a new one?')) return;
     }
@@ -1397,38 +1602,123 @@
     commitState(fresh);
   }
 
-  newGameBtn.addEventListener('click', resetGame);
-
   const updateSoundBtn = () => {
+    if (!soundToggleBtn || isTvMode) return;
     const on = window.BadSantaSound?.isEnabled();
     soundToggleBtn.innerHTML = icon(on ? 'soundOn' : 'soundOff');
     soundToggleBtn.title = on ? 'Mute sound' : 'Unmute sound';
   };
-  soundToggleBtn.addEventListener('click', () => {
-    window.BadSantaSound?.toggle();
-    updateSoundBtn();
-  });
 
   const updateFullscreenBtn = () => {
+    if (!fullscreenBtn || isTvMode) return;
     const fs = Boolean(document.fullscreenElement);
     fullscreenBtn.innerHTML = icon(fs ? 'exitFullscreen' : 'fullscreen');
     fullscreenBtn.title = fs ? 'Exit fullscreen' : 'Fullscreen';
   };
-  fullscreenBtn.addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+
+  if (!isTvMode) {
+    headerUndoBtn?.addEventListener('click', () => {
+      try {
+        Engine.undoLastAction(ui.rawState);
+        commitState(ui.rawState, ui.rawState.lastEvent);
+        showToast('Undid last move', 'default', 'undo');
+      } catch (err) {
+        showToast(err.message, 'error', 'robbed');
+      }
+    });
+
+    toggleLogBtn?.addEventListener('click', () => {
+      ui.showLog = !ui.showLog;
+      render();
+    });
+
+    newGameBtn?.addEventListener('click', resetGame);
+
+    tvViewBtn?.addEventListener('click', () => {
+      window.open('?view=tv', 'badsanta_tv', 'noopener');
+    });
+
+    soundToggleBtn?.addEventListener('click', () => {
+      const isCasting = Boolean(window.BadSantaCast?.isCasting());
+      const on = window.BadSantaSound?.toggle({ playChime: !isCasting });
+      updateSoundBtn();
+      if (isCasting && ui.rawState) {
+        window.BadSantaCast.syncState(ui.rawState, {
+          theme: ui.theme,
+          highlightEvent: null,
+          sfx: on ? 'chime' : null,
+          soundEnabled: Boolean(on)
+        });
+      }
+    });
+
+    fullscreenBtn?.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+    document.addEventListener('fullscreenchange', updateFullscreenBtn);
+
+    if (window.BadSantaCast) {
+      window.BadSantaCast.setStateProvider(() => ({
+        rawState: ui.rawState,
+        theme: ui.theme,
+        soundEnabled: window.BadSantaSound?.isEnabled() ?? true
+      }));
+      window.BadSantaCast.subscribe((status) => {
+        if (!castStatusPill) return;
+        castStatusPill.classList.toggle('hidden', !status.casting);
+        if (castStatusText && status.casting) {
+          const shortName =
+            status.deviceName && status.deviceName.length <= 22
+              ? `Casting: ${status.deviceName}`
+              : 'Casting to TV';
+          castStatusText.textContent = shortName;
+        }
+      });
     }
-  });
-  document.addEventListener('fullscreenchange', updateFullscreenBtn);
+  }
+
+  // ==================== EXTERNAL BRIDGE (CAST RECEIVER & TESTING) ====================
+  window.BadSantaApp = {
+    isTvMode,
+    isCastReceiver,
+    applyRemoteState(rawState, highlightEvent = null, opts = {}) {
+      commitState(rawState, highlightEvent, {
+        broadcast: false,
+        silentSfx: Boolean(opts.silentSfx)
+      });
+    },
+    applyTheme(themeId, opts = {}) {
+      applyTheme(themeId, { broadcast: Boolean(opts.broadcast) });
+    },
+    setTvStatus,
+    getState() {
+      return { rawState: ui.rawState, view: ui.view, theme: ui.theme };
+    }
+  };
 
   // ==================== BOOT ====================
-  brandLogoEl.innerHTML = Icons.SVGS.badSantaLogo;
-  musicModalTitle.innerHTML = `${icon('musicNote')}<span>Holiday Music</span>`;
-  musicModalClose.innerHTML = icon('close');
-  updateMusicHeaderBtn();
-  if (snowCrystalsEl) {
+  if (brandLogoEl) brandLogoEl.innerHTML = Icons.SVGS.badSantaLogo;
+  if (!isTvMode) {
+    if (musicModalTitle) musicModalTitle.innerHTML = `${icon('musicNote')}<span>Holiday Music</span>`;
+    if (musicModalClose) musicModalClose.innerHTML = icon('close');
+    updateMusicHeaderBtn();
+    if (tvViewBtn) tvViewBtn.innerHTML = icon('tv');
+    if (printSheetBtn) printSheetBtn.innerHTML = icon('printer');
+    if (printModalTitle) printModalTitle.innerHTML = `${icon('printer')}<span>Number Sheet</span>`;
+    if (printModalClose) printModalClose.innerHTML = icon('close');
+    if (triggerPrintBtn) triggerPrintBtn.innerHTML = `${icon('printer')}<span>Print</span>`;
+    if (rulesBtn) rulesBtn.innerHTML = icon('book');
+    if (rulesModalTitle) rulesModalTitle.innerHTML = `${icon('book')}<span>Rules</span>`;
+    if (rulesModalClose) rulesModalClose.innerHTML = icon('close');
+    if (editModalTitle) editModalTitle.innerHTML = `${icon('edit')}<span>Edit Gift</span>`;
+    if (editCloseBtn) editCloseBtn.innerHTML = icon('close');
+  }
+
+  if (snowCrystalsEl && !isTvMode) {
     const flakes = [
       { left: 5, size: 18, dur: 15, delay: -2, sway: 4.5, drift: 45 },
       { left: 13, size: 12, dur: 21, delay: -9, sway: 6.2, drift: -35 },
@@ -1463,20 +1753,24 @@
       <div class="frame-cane-br">${Icons.SVGS.candyCane}</div>
     `;
   }
-  printSheetBtn.innerHTML = icon('printer');
-  printModalTitle.innerHTML = `${icon('printer')}<span>Number Sheet</span>`;
-  printModalClose.innerHTML = icon('close');
-  triggerPrintBtn.innerHTML = `${icon('printer')}<span>Print</span>`;
-  rulesBtn.innerHTML = icon('book');
-  rulesModalTitle.innerHTML = `${icon('book')}<span>Rules</span>`;
-  rulesModalClose.innerHTML = icon('close');
-  editModalTitle.innerHTML = `${icon('edit')}<span>Edit Gift</span>`;
-  editCloseBtn.innerHTML = icon('close');
 
   applyTheme(ui.theme, { broadcast: false });
   updateSoundBtn();
   updateFullscreenBtn();
-  const initial = loadPersistedState();
+
+  const isActiveCafDevice =
+    isCastReceiver &&
+    Boolean(window.cast?.framework?.CastReceiverContext) &&
+    /\b(CrKey|GoogleTV|AndroidTV)\b/i.test(navigator.userAgent || '');
+  const initial = isActiveCafDevice ? Engine.createInitialState() : loadPersistedState();
   ui.lastEventId = initial.lastEvent ? initial.lastEvent.id : null;
   commitState(initial, null, { broadcast: false });
+
+  if (isTvMode && channel) {
+    try {
+      channel.postMessage({ type: 'request_state' });
+    } catch {
+      // ignore
+    }
+  }
 })();

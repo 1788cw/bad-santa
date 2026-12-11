@@ -378,6 +378,11 @@
       <path d="M16 3H21V8M4 20L21 3M21 16V21H16M15 15L21 21M4 4L9 9"/>
     </svg>`,
 
+    tv: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="4.5" width="19" height="13" rx="2.2" fill="currentColor" fill-opacity="0.14"/>
+      <path d="M8 20.5H16M12 17.5V20.5"/>
+    </svg>`,
+
     // ==================== FESTIVE CORNER & BORDER ORNAMENTS ====================
     mistletoeCorner: `<svg viewBox="0 0 110 110" fill="none" xmlns="http://www.w3.org/2000/svg">
       <!-- Sweeping evergreen bough -->

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="evergreen">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bad Santa — TV Cast Receiver</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><path d='M10 25C11.5 13 21 7 32 9.5C37 10.7 40 14.5 41 19' fill='%23d62839'/><circle cx='40.5' cy='19.5' r='4.5' fill='%23fff8eb'/><rect x='6' y='22' width='32' height='7' rx='3.5' fill='%23fff8eb'/><rect x='10.5' y='29' width='10' height='6' rx='2.5' fill='%2313191d' stroke='%23f4c542' stroke-width='1.5'/><rect x='23.5' y='29' width='10' height='6' rx='2.5' fill='%2313191d' stroke='%23f4c542' stroke-width='1.5'/></svg>" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
+  <script>
+    window.BAD_SANTA_TV_MODE = true;
+    window.BAD_SANTA_CAST_RECEIVER = true;
+  </script>
+</head>
+<body class="tv-mode cast-receiver-mode">
+  <div class="bg-pattern" aria-hidden="true"></div>
+  <div class="snow-back" aria-hidden="true"></div>
+  <div id="festive-frame" class="festive-frame" aria-hidden="true"></div>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span id="brand-logo" class="brand-logo"></span>
+        <span class="brand-text">Bad Santa</span>
+      </div>
+
+      <div id="game-header-pills" class="header-pills hidden">
+        <span id="pill-progress" class="pill pill-gold"></span>
+        <span id="pill-rule" class="pill pill-muted"></span>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="tv-status-pill" class="tv-status-pill waiting">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="tv-status-text">Waiting for host…</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main id="app" class="app-container">
+    <div class="loading-card">
+      <p>Starting Bad Santa TV Display…</p>
+    </div>
+  </main>
+
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script src="./icons.js?v=7"></script>
+  <script src="./engine.js?v=7"></script>
+  <script src="./sound.js?v=7"></script>
+  <script src="./app.js?v=7"></script>
+  <script src="./cast-receiver.js?v=7"></script>
+</body>
+</html>

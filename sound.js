@@ -1,59 +1,93 @@
 // Warm synthesized festive audio using Web Audio API (no external audio assets needed)
 (function initBadSantaSound() {
   let ctx = null;
-  let enabled = localStorage.getItem('badsanta_sound') !== 'off';
+  let enabled = true;
+  try {
+    enabled = localStorage.getItem('badsanta_sound') !== 'off';
+  } catch {
+    enabled = true;
+  }
 
   function getContext() {
     if (!enabled) return null;
-    if (!ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return null;
-      ctx = new AudioCtx();
+    try {
+      if (!ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        ctx = new AudioCtx();
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      return ctx;
+    } catch {
+      return null;
     }
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    return ctx;
   }
 
   function tone(freq, startOffset, duration, type = 'sine', gainVal = 0.08, endFreq = null) {
-    const audio = getContext();
-    if (!audio) return;
-    const now = audio.currentTime + startOffset;
-    const osc = audio.createOscillator();
-    const filter = audio.createBiquadFilter();
-    const gain = audio.createGain();
+    try {
+      const audio = getContext();
+      if (!audio) return;
+      const now = audio.currentTime + startOffset;
+      const osc = audio.createOscillator();
+      const filter = audio.createBiquadFilter();
+      const gain = audio.createGain();
 
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (endFreq !== null) {
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+      }
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(audio.destination);
+
+      osc.start(now);
+      osc.stop(now + duration + 0.03);
+    } catch {
+      // Never fail if AudioContext is suspended or blocked (e.g. Chromecast autoplay)
     }
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2400, now);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.018);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(audio.destination);
-
-    osc.start(now);
-    osc.stop(now + duration + 0.03);
   }
+
+  const VALID_CUES = new Set(['chime', 'unwrap', 'steal', 'freeze', 'fanfare']);
 
   const SoundFX = {
     isEnabled() {
       return enabled;
     },
-    toggle() {
-      enabled = !enabled;
-      localStorage.setItem('badsanta_sound', enabled ? 'on' : 'off');
-      if (enabled) this.chime();
+    setEnabled(nextVal, { persist = true } = {}) {
+      enabled = Boolean(nextVal);
+      if (persist) {
+        try {
+          localStorage.setItem('badsanta_sound', enabled ? 'on' : 'off');
+        } catch {
+          // ignore
+        }
+      }
       return enabled;
+    },
+    toggle({ playChime = true } = {}) {
+      this.setEnabled(!enabled, { persist: true });
+      if (enabled && playChime) this.chime();
+      return enabled;
+    },
+    play(cue) {
+      if (!enabled || !VALID_CUES.has(cue)) return false;
+      try {
+        this[cue]();
+        return true;
+      } catch {
+        return false;
+      }
     },
     chime() {
       tone(523.25, 0, 0.16, 'triangle', 0.075);
