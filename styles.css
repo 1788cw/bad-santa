@@ -2508,7 +2508,7 @@ h1, h2, h3, h4 {
   background: rgba(244, 197, 66, 0.18);
   border-color: var(--gold);
   color: var(--gold);
-  box-shadow: 0 0 0 2px rgba(244, 197, 66, 0.2);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 
 .cast-amber-dot {
@@ -3047,8 +3047,8 @@ body.tv-mode .num-tile.has-gift {
 body.tv-mode .num-tile.active {
   opacity: 1;
   background: var(--gold-grad);
-  border-color: var(--gold);
-  box-shadow: 0 0 0 2px rgba(244, 197, 66, 0.42);
+  border: 2px solid var(--gold-soft);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
   transform: none;
 }
 
@@ -3058,8 +3058,8 @@ body.tv-mode .num-tile.active .num-tile-id {
 
 body.tv-mode .num-tile.active.robbed {
   background: linear-gradient(135deg, var(--crimson-hi), var(--crimson));
-  border-color: #ff99ab;
-  box-shadow: 0 0 0 2px rgba(230, 57, 70, 0.55);
+  border: 2px solid #ffb3c1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
 }
 
 body.tv-mode .num-tile.active.robbed .num-tile-id {
@@ -3194,7 +3194,9 @@ body.tv-mode .gifts-grid .gift-card {
 
 body.tv-mode .gift-card.just-updated {
   border-color: var(--gold);
-  box-shadow: 0 0 0 2.5px var(--gold), 0 0 20px rgba(244, 197, 66, 0.45);
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44);
 }
 
 /* Tier XL: 1-8 gifts (4x1 or 4x2 plush cards) */
