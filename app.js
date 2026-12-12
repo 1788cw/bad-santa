@@ -10,6 +10,7 @@
 
   if (isTvMode) {
     document.documentElement.classList.remove('tv-mode-early');
+    document.documentElement.classList.add('tv-mode-root');
     document.body.classList.add('tv-mode');
     if (isCastReceiver) {
       document.body.classList.add('cast-receiver-mode');
@@ -24,10 +25,14 @@
   const headerPills = document.getElementById('game-header-pills');
   const pillProgress = document.getElementById('pill-progress');
   const pillRule = document.getElementById('pill-rule');
+  const pillMusic = document.getElementById('pill-music');
   const tvStatusPill = document.getElementById('tv-status-pill');
   const tvStatusText = document.getElementById('tv-status-text');
   const castStatusPill = document.getElementById('cast-status-pill');
   const castStatusText = document.getElementById('cast-status-text');
+  const castControlWrap = document.getElementById('cast-control-wrap');
+  const castBtn = document.getElementById('cast-btn');
+  const castPopover = document.getElementById('cast-popover');
   const tvViewBtn = document.getElementById('tv-view-btn');
   const headerUndoBtn = document.getElementById('header-undo-btn');
   const printSheetBtn = document.getElementById('print-sheet-btn');
@@ -87,7 +92,10 @@
     editIcon: 'gift',
     expandedHistoryIds: new Set(),
     tvStatusKind: 'waiting',
-    tvStatusLabel: 'Waiting for host…'
+    tvStatusLabel: 'Waiting for host…',
+    tvMusicPlaying: false,
+    tvMusicTitle: '',
+    castPopoverOpen: false
   };
 
   function getFocusable(container) {
@@ -369,10 +377,22 @@
         commitState(e.data.rawState, e.data.highlightEvent || null, { broadcast: false });
       } else if (e.data?.type === 'theme' && e.data.theme) {
         applyTheme(e.data.theme, { broadcast: false });
+      } else if (e.data?.type === 'music_preview' && isTvMode && !isCastReceiver) {
+        ui.tvMusicPlaying = Boolean(e.data.playing);
+        ui.tvMusicTitle = typeof e.data.title === 'string' ? e.data.title : '';
+        updateTvMusicBadge();
       } else if (e.data?.type === 'request_state' && !isTvMode && ui.rawState) {
         try {
           channel.postMessage({ type: 'theme', theme: ui.theme });
           channel.postMessage({ type: 'state', rawState: ui.rawState, highlightEvent: null });
+          const ms = window.BadSantaMusic?.getState();
+          if (ms) {
+            channel.postMessage({
+              type: 'music_preview',
+              playing: Boolean(ms.playing),
+              title: ms.currentTrack?.title || ''
+            });
+          }
         } catch {
           // ignore
         }
@@ -393,20 +413,48 @@
     }
   });
 
+  function updateTvMusicBadge() {
+    if (!isTvMode || !pillMusic) return;
+    const ms = window.BadSantaMusic?.getState();
+    const localPlaying = Boolean(ms && ms.playing);
+    const localTitle = ms?.currentTrack?.title || '';
+    const isPlaying = localPlaying || ui.tvMusicPlaying;
+    const title = localPlaying ? localTitle : ui.tvMusicTitle;
+
+    if (isPlaying && title) {
+      pillMusic.innerHTML = `<span class="music-note-glyph" aria-hidden="true">♪</span><span class="pill-music-title">${escapeHtml(title)}</span>`;
+      pillMusic.classList.remove('hidden');
+    } else {
+      pillMusic.innerHTML = '';
+      pillMusic.classList.add('hidden');
+    }
+
+    if (headerPills) {
+      const s = ui.view;
+      const inGame = Boolean(s && (s.phase === 'playing' || s.phase === 'final_bonus'));
+      const isFinished = Boolean(s && s.phase === 'finished');
+      headerPills.classList.toggle('hidden', !(inGame || isFinished || (isPlaying && Boolean(title))));
+      if (pillProgress) pillProgress.classList.toggle('hidden', !(inGame || isFinished));
+      if (pillRule) pillRule.classList.toggle('hidden', !(inGame || isFinished));
+    }
+  }
+
   function updateHeader() {
     const s = ui.view;
     const inGame = s && (s.phase === 'playing' || s.phase === 'final_bonus');
     const isFinished = s && s.phase === 'finished';
 
-    if (headerPills) {
-      headerPills.classList.toggle('hidden', isTvMode ? !(inGame || isFinished) : !inGame);
+    if (headerPills && !isTvMode) {
+      headerPills.classList.toggle('hidden', !inGame);
     }
 
     if (isTvMode) {
       if (tvStatusPill) tvStatusPill.classList.remove('hidden');
       if (castStatusPill) castStatusPill.classList.add('hidden');
+      updateTvMusicBadge();
     } else {
       if (tvStatusPill) tvStatusPill.classList.add('hidden');
+      if (pillMusic) pillMusic.classList.add('hidden');
       headerUndoBtn?.classList.toggle('hidden', !(inGame || isFinished));
       toggleLogBtn?.classList.toggle('hidden', !inGame);
       newGameBtn?.classList.toggle('hidden', !(inGame || isFinished));
@@ -683,34 +731,52 @@
     const onDeckHtml = isBonus
       ? ''
       : s.nextScheduledNumber
-      ? `Next: ${s.nextScheduledNumber}`
+      ? `Next: #${s.nextScheduledNumber}`
       : s.settings.firstPlayerBonusTurn
       ? 'Next: Player 1 Bonus'
       : 'Final Turn';
 
+    const tvLayout =
+      typeof Engine.getTvGiftGridLayout === 'function'
+        ? Engine.getTvGiftGridLayout(s.gifts.length)
+        : { tier: 'xl', cols: 4, rows: 2 };
+
     const gridDensity =
       s.gifts.length >= 17 ? 'compact' : s.gifts.length >= 9 ? 'medium' : 'large';
-    const playerDensity =
-      s.playerCount > 18 ? 'compact' : s.playerCount > 12 ? 'medium' : 'normal';
+    const playerDensity = isTvMode
+      ? s.playerCount > 30
+        ? 'dense'
+        : s.playerCount >= 15
+        ? 'compact'
+        : 'normal'
+      : s.playerCount > 18
+      ? 'compact'
+      : s.playerCount > 12
+      ? 'medium'
+      : 'normal';
     const tvActionPrompt = isBonus
       ? 'Keep gift or swap with any unfrozen gift'
       : isRobbed
-      ? 'Steal another gift or unwrap a new one'
+      ? 'Steal a gift or unwrap a new one'
       : 'Unwrap a new gift or steal an open one';
+
+    const tvBadge = (n) => (isTvMode ? `#${n}` : fmtNum(n));
 
     appEl.innerHTML = `
       <section class="${spotlightCls} ornament-host" style="margin-top:0.5rem">
         <div class="card-mistletoe-top" aria-hidden="true">${Icons.SVGS.mistletoeSprig}</div>
         <div class="spotlight-who">
-          <div class="giant-number">${fmtNum(activeNum)}</div>
-          <div>
-            <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
+          <div class="giant-number">${tvBadge(activeNum)}</div>
+          <div class="spotlight-copy">
+            <div class="spotlight-pills">
               ${
                 isBonus
                   ? `<span class="pill pill-gold">${icon('crown')} FINAL BONUS</span>`
                   : isRobbed
                   ? `<span class="pill pill-crimson">${icon('steal')} ROBBED</span>
                      <span class="pill pill-gold">${icon('flame')} ×${s.stats.currentChainLength}</span>`
+                  : isTvMode
+                  ? `<span class="pill pill-gold">${icon('sparkle')} YOUR TURN</span>`
                   : ''
               }
               ${onDeckHtml ? `<span class="pill pill-muted">${onDeckHtml}</span>` : ''}
@@ -790,17 +856,18 @@
         }
       </section>
 
-      <section class="number-strip" data-player-density="${playerDensity}" aria-label="Players 1 to ${s.playerCount}">
+      <section class="number-strip" data-player-density="${playerDensity}" style="--player-count:${s.playerCount}" aria-label="Players 1 to ${s.playerCount}">
         ${s.players
           .map((p) => {
             const held = p.giftId ? s.gifts.find((g) => g.id === p.giftId) : null;
-            const tileCls = p.isActive
-              ? isRobbed
-                ? 'num-tile active robbed'
-                : 'num-tile active'
-              : 'num-tile';
+            const classes = ['num-tile'];
+            if (held) classes.push('has-gift');
+            if (p.isActive) {
+              classes.push('active');
+              if (isRobbed) classes.push('robbed');
+            }
             return `
-              <div class="${tileCls}" title="${held ? `${p.number}: ${escapeHtml(held.title)}` : `Player ${p.number}`}">
+              <div class="${classes.join(' ')}" title="${held ? `#${p.number}: ${escapeHtml(held.title)}` : `Player ${p.number}`}">
                 <span class="num-tile-id">${fmtNum(p.number)}</span>
                 ${
                   held
@@ -815,7 +882,7 @@
       </section>
 
       <div class="board-layout ${!isTvMode && ui.showLog ? '' : 'wide'}">
-        <section>
+        <section class="tv-board-section">
           ${
             s.gifts.length === 0
               ? `
@@ -824,7 +891,13 @@
                 <h2 style="margin:0;font-size:1.5rem">Player 1 is up first</h2>
               </div>`
               : `
-              <div class="gifts-grid" data-density="${gridDensity}">
+              <div
+                class="gifts-grid ${isTvMode && s.gifts.length > 36 ? 'tv-overflow-grid' : ''}"
+                data-density="${gridDensity}"
+                data-gift-tier="${tvLayout.tier}"
+                data-gift-count="${s.gifts.length}"
+                style="--tv-cols:${tvLayout.cols};--tv-rows:${tvLayout.rows}"
+              >
                 ${s.gifts
                   .map((g) => {
                     const maxSteals = s.settings.maxStealsPerGift;
@@ -878,8 +951,8 @@
                         </div>
 
                         <div class="owner-banner">
-                          <span class="owner-num-badge">${fmtNum(g.ownerNumber)}</span>
-                          <div style="display:flex;align-items:center;gap:0.45rem">
+                          <span class="owner-num-badge">${tvBadge(g.ownerNumber)}</span>
+                          <div class="owner-status-right">
                             ${
                               g.frozen
                                 ? `<span class="pill pill-frost">${icon('freeze')} FROZEN</span>`
@@ -887,9 +960,13 @@
                                 ? `<span class="pill pill-muted" title="Protected this turn">${icon('shield')}</span>`
                                 : ''
                             }
-                            <div class="steal-pips" title="${maxSteals > 0 ? `${g.stealCount} of ${maxSteals} steals` : `${g.stealCount} steals`}">
-                              ${pipsHtml}
-                            </div>
+                            ${
+                              isTvMode && g.frozen && (tvLayout.tier === 'xs' || tvLayout.tier === 'mega')
+                                ? ''
+                                : `<div class="steal-pips" title="${maxSteals > 0 ? `${g.stealCount} of ${maxSteals} steals` : `${g.stealCount} steals`}">
+                                     ${pipsHtml}
+                                   </div>`
+                            }
                           </div>
                         </div>
 
@@ -950,13 +1027,10 @@
     `;
 
     if (isTvMode) {
-      if (ui.lastChangedGiftId) {
+      if (ui.lastChangedGiftId && s.gifts.length > 36) {
         requestAnimationFrame(() => {
           const updatedEl = appEl.querySelector('.gift-card.just-updated');
-          if (!updatedEl) return;
-          const rect = updatedEl.getBoundingClientRect();
-          const inView = rect.top >= 80 && rect.bottom <= window.innerHeight - 24;
-          if (!inView) {
+          if (updatedEl) {
             updatedEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
         });
@@ -1057,89 +1131,126 @@
   // ==================== FINALE SCREEN ====================
   function renderFinale() {
     const s = ui.view;
+    const useTvCompactStandings = isTvMode && s.players.length > 10;
+    const standingsCols = s.players.length > 18 ? 3 : 2;
+    const standingsRows = Math.ceil(s.players.length / standingsCols);
+
     appEl.innerHTML = `
-      <section class="finale-hero ornament-host" style="margin-top:0.5rem">
-        <div class="card-mistletoe-top" aria-hidden="true">${Icons.SVGS.mistletoeSprig}</div>
-        <div class="hero-ornament-row">
-          <span class="hero-cane">${Icons.SVGS.candyCane}</span>
-          <div class="finale-crest" style="margin:0">${Icons.SVGS.finaleCrest}</div>
-          <span class="hero-cane right">${Icons.SVGS.candyCane}</span>
-        </div>
-        <h1 style="margin:0.25rem 0 0.75rem;font-size:clamp(2rem,4vw,2.8rem)">That's a Wrap!</h1>
-        ${
-          isTvMode
-            ? `<p class="finale-tv-sub">Final Standings &amp; Party Awards</p>`
-            : `<button id="finale-new-game-btn" class="btn btn-gold btn-xl" type="button">
-                 ${icon('refresh')} New Game
-               </button>`
-        }
-      </section>
-
-      ${
-        s.awards.length > 0
-          ? `
-        <section style="margin-bottom:1.5rem">
-          <div class="awards-grid">
-            ${s.awards
-              .map(
-                (a) => `
-                <div class="award-card">
-                  <div class="award-icon">${Icons.SVGS[Icons.resolveIconKey(a.icon)]}</div>
-                  <div class="award-title">${escapeHtml(a.title)}</div>
-                  <div class="award-winner">${escapeHtml(a.winner)}</div>
-                  <div class="award-detail">${escapeHtml(a.detail)}</div>
-                </div>`
-              )
-              .join('')}
+      <div class="finale-wrap">
+        <section class="finale-hero ornament-host" style="margin-top:0.5rem">
+          <div class="card-mistletoe-top" aria-hidden="true">${Icons.SVGS.mistletoeSprig}</div>
+          <div class="hero-ornament-row">
+            <span class="hero-cane">${Icons.SVGS.candyCane}</span>
+            <div class="finale-crest" style="margin:0">${Icons.SVGS.finaleCrest}</div>
+            <span class="hero-cane right">${Icons.SVGS.candyCane}</span>
           </div>
-        </section>`
-          : ''
-      }
+          <h1 class="finale-heading">That's a Wrap!</h1>
+          ${
+            isTvMode
+              ? `<p class="finale-tv-sub">Final Standings &amp; Party Awards</p>`
+              : `<button id="finale-new-game-btn" class="btn btn-gold btn-xl" type="button">
+                   ${icon('refresh')} New Game
+                 </button>`
+          }
+        </section>
 
-      <section class="card">
-        <div class="results-table-wrap">
-          <table class="results-table">
-            <thead>
-              <tr>
-                <th>Player</th>
-                <th>Gift</th>
-                <th>Steals</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${s.players
-                .map((p) => {
-                  const g = s.gifts.find((gift) => gift.id === p.giftId);
-                  return `
-                    <tr>
-                      <td><span class="owner-num-badge">${fmtNum(p.number)}</span></td>
-                      <td>
-                        ${
-                          g
-                            ? `<span class="table-gift-cell">
-                                 <span class="table-gift-icon">${Icons.SVGS[Icons.resolveIconKey(g.icon)]}</span>
-                                 <strong>${escapeHtml(g.title)}</strong>
-                               </span>`
-                            : '—'
-                        }
-                      </td>
-                      <td>
-                        ${
-                          g
-                            ? `<span class="pill ${g.frozen ? 'pill-frost' : g.stealCount > 0 ? 'pill-crimson' : 'pill-muted'}">
-                                 ${g.frozen ? icon('freeze') : ''}
-                                 <span>${g.stealCount}${g.frozen ? ' Frozen' : ''}</span>
-                               </span>`
-                            : '—'
-                        }
-                      </td>
-                    </tr>`;
-                })
+        ${
+          s.awards.length > 0
+            ? `
+          <section class="finale-awards-section">
+            <div class="awards-grid">
+              ${s.awards
+                .map(
+                  (a) => `
+                  <div class="award-card">
+                    <div class="award-icon">${Icons.SVGS[Icons.resolveIconKey(a.icon)]}</div>
+                    <div class="award-title">${escapeHtml(a.title)}</div>
+                    <div class="award-winner">${escapeHtml(a.winner)}</div>
+                    <div class="award-detail">${escapeHtml(a.detail)}</div>
+                  </div>`
+                )
                 .join('')}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </div>
+          </section>`
+            : ''
+        }
+
+        <section class="card finale-standings-card">
+          ${
+            useTvCompactStandings
+              ? `
+              <div class="tv-finale-standings-grid" style="--finale-cols:${standingsCols};--finale-rows:${standingsRows}">
+                ${s.players
+                  .map((p) => {
+                    const g = s.gifts.find((gift) => gift.id === p.giftId);
+                    return `
+                      <div class="tv-standing-row">
+                        <span class="owner-num-badge">#${fmtNum(p.number)}</span>
+                        <span class="tv-standing-gift">
+                          ${
+                            g
+                              ? `<span class="tv-standing-icon">${Icons.SVGS[Icons.resolveIconKey(g.icon)]}</span>
+                                 <span class="tv-standing-title">${escapeHtml(g.title)}</span>`
+                              : '—'
+                          }
+                        </span>
+                        ${
+                          g
+                            ? `<span class="pill tv-standing-pill ${g.frozen ? 'pill-frost' : g.stealCount > 0 ? 'pill-crimson' : 'pill-muted'}">
+                                 ${g.frozen ? icon('freeze') : ''}<span>${g.stealCount}</span>
+                               </span>`
+                            : ''
+                        }
+                      </div>`;
+                  })
+                  .join('')}
+              </div>`
+              : `
+              <div class="results-table-wrap">
+                <table class="results-table">
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Gift</th>
+                      <th>Steals</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${s.players
+                      .map((p) => {
+                        const g = s.gifts.find((gift) => gift.id === p.giftId);
+                        return `
+                          <tr>
+                            <td><span class="owner-num-badge">${isTvMode ? `#${fmtNum(p.number)}` : fmtNum(p.number)}</span></td>
+                            <td>
+                              ${
+                                g
+                                  ? `<span class="table-gift-cell">
+                                       <span class="table-gift-icon">${Icons.SVGS[Icons.resolveIconKey(g.icon)]}</span>
+                                       <strong>${escapeHtml(g.title)}</strong>
+                                     </span>`
+                                  : '—'
+                              }
+                            </td>
+                            <td>
+                              ${
+                                g
+                                  ? `<span class="pill ${g.frozen ? 'pill-frost' : g.stealCount > 0 ? 'pill-crimson' : 'pill-muted'}">
+                                       ${g.frozen ? icon('freeze') : ''}
+                                       <span>${g.stealCount}${g.frozen ? ' Frozen' : ''}</span>
+                                     </span>`
+                                  : '—'
+                              }
+                            </td>
+                          </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+          }
+        </section>
+      </div>
     `;
 
     document.getElementById('finale-new-game-btn')?.addEventListener('click', resetGame);
@@ -1157,12 +1268,15 @@
     const Music = window.BadSantaMusic;
     if (!Music || !musicBtn) return;
     const ms = Music.getState();
+    const onTv = Boolean(window.BadSantaCast?.isCasting() || ms.remoteMode);
     musicBtn.innerHTML = icon('musicNote');
     musicBtn.classList.toggle('active', ms.playing);
     musicBtn.setAttribute('aria-pressed', ms.playing ? 'true' : 'false');
     musicBtn.title = ms.playing
-      ? `Playing: ${ms.currentTrack.title} (${ms.currentTrack.vibe})`
-      : 'Holiday Jazz Trio';
+      ? `${onTv ? 'Playing on TV' : 'Playing'}: ${ms.currentTrack.title} (${ms.currentTrack.vibe})`
+      : onTv
+      ? 'Holiday Jazz Quartet (TV Remote)'
+      : 'Holiday Jazz Quartet';
   }
 
   function renderMusicPlayer() {
@@ -1170,6 +1284,9 @@
     if (!Music || !musicPlayerBody) return;
     const ms = Music.getState();
     const pct = ms.duration > 0 ? Math.min(100, (ms.currentTime / ms.duration) * 100) : 0;
+    const castStatus = window.BadSantaCast?.getStatus?.();
+    const isRemoteTv = Boolean((castStatus && castStatus.casting) || ms.remoteMode);
+    const tvDeviceLabel = castStatus?.deviceName ? `Playing on TV · ${castStatus.deviceName}` : 'Playing on TV';
 
     const JazzEngine = window.BadSantaJazzEngine;
     const totalSec = JazzEngine && typeof JazzEngine.estimateTrackSeconds === 'function'
@@ -1179,6 +1296,14 @@
 
     musicPlayerBody.innerHTML = `
       <div class="now-playing-box">
+        ${
+          isRemoteTv
+            ? `<div class="music-tv-banner">
+                 <span class="pill pill-green music-tv-badge">${icon('tv')}<span>${escapeHtml(tvDeviceLabel)}</span></span>
+                 <span class="music-tv-sub">${ms.playing ? 'Live TV Audio Synced' : 'TV Audio Paused'}</span>
+               </div>`
+            : ''
+        }
         <div class="now-playing-meta">
           <div style="min-width:0">
             <h4 class="now-playing-title">${escapeHtml(ms.currentTrack.title)}</h4>
@@ -1191,23 +1316,31 @@
             </div>
           </div>
           <div class="now-playing-right">
-            <span id="music-jazz-live" class="jazz-live-pill">
-              <span id="music-jazz-chorus">${escapeHtml(ms.chorusLabel || 'Head')}</span>
-              <strong id="music-jazz-chord">${escapeHtml(ms.chordSymbol || '')}</strong>
-            </span>
+            ${
+              !isRemoteTv
+                ? `<span id="music-jazz-live" class="jazz-live-pill">
+                     <span id="music-jazz-chorus">${escapeHtml(ms.chorusLabel || 'Head')}</span>
+                     <strong id="music-jazz-chord">${escapeHtml(ms.chordSymbol || '')}</strong>
+                   </span>`
+                : ''
+            }
             <div class="eq-bars ${ms.playing ? 'playing' : ''}" aria-hidden="true">
               <span></span><span></span><span></span>
             </div>
           </div>
         </div>
 
-        <div class="music-progress-wrap">
-          <span id="music-cur-time">${formatSeconds(ms.currentTime)}</span>
-          <button type="button" id="music-progress-bar" class="music-progress-track" aria-label="Seek track">
-            <div id="music-progress-fill" class="music-progress-fill" style="width:${pct}%"></div>
-          </button>
-          <span id="music-dur-time">${formatSeconds(ms.duration)}</span>
-        </div>
+        ${
+          !isRemoteTv
+            ? `<div class="music-progress-wrap">
+                 <span id="music-cur-time">${formatSeconds(ms.currentTime)}</span>
+                 <button type="button" id="music-progress-bar" class="music-progress-track" aria-label="Seek track">
+                   <div id="music-progress-fill" class="music-progress-fill" style="width:${pct}%"></div>
+                 </button>
+                 <span id="music-dur-time">${formatSeconds(ms.duration)}</span>
+               </div>`
+            : ''
+        }
 
         <div class="music-controls-row">
           <div class="music-transport">
@@ -1313,8 +1446,23 @@
   });
 
   window.BadSantaMusic?.subscribe((ms, reason) => {
+    if (isTvMode) {
+      updateTvMusicBadge();
+      return;
+    }
     updateMusicHeaderBtn();
-    if (musicModal.classList.contains('hidden')) return;
+    if (channel && (reason === 'state' || reason === 'track_ended')) {
+      try {
+        channel.postMessage({
+          type: 'music_preview',
+          playing: Boolean(ms.playing),
+          title: ms.currentTrack?.title || ''
+        });
+      } catch {
+        // ignore
+      }
+    }
+    if (!musicModal || musicModal.classList.contains('hidden')) return;
     if (reason === 'time' || reason === 'meta') {
       const curEl = document.getElementById('music-cur-time');
       const durEl = document.getElementById('music-dur-time');
@@ -1328,7 +1476,7 @@
       const chordEl = document.getElementById('music-jazz-chord');
       if (chorusEl && ms.chorusLabel) chorusEl.textContent = ms.chorusLabel;
       if (chordEl && ms.chordSymbol) chordEl.textContent = ms.chordSymbol;
-    } else if (reason === 'state') {
+    } else if (reason === 'state' || reason === 'track_ended') {
       renderMusicPlayer();
     }
   });
@@ -1577,6 +1725,7 @@
         closeRulesModal();
         closePrintModal();
         closeMusicModal();
+        closeCastPopover();
         return;
       }
       const tag = (e.target && e.target.tagName) || '';
@@ -1660,22 +1809,198 @@
       }
     });
     document.addEventListener('fullscreenchange', updateFullscreenBtn);
+  }
+
+  // ==================== CUSTOM STATE-AWARE CAST BUTTON & POPOVER ====================
+  function closeCastPopover() {
+    if (!castPopover) return;
+    ui.castPopoverOpen = false;
+    castPopover.classList.add('hidden');
+    castBtn?.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderCastPopover(errorNote = null) {
+    if (!castPopover || !window.BadSantaCast) return;
+    const diag = window.BadSantaCast.getDiagnostics();
+    const stateSummary =
+      diag.castState === 'NO_DEVICES_AVAILABLE'
+        ? 'No TVs found yet'
+        : diag.castState === 'CONNECTED'
+        ? `Connected to ${diag.deviceName || 'TV'}`
+        : diag.castState === 'CONNECTING'
+        ? 'Connecting to TV…'
+        : 'TV Ready';
+
+    const statusLine = `Cast SDK ${diag.sdkState === 'ready' ? 'ready' : diag.sdkState} · App ${diag.appId} · ${stateSummary}`;
+    const errText = errorNote || diag.errorReason;
+
+    castPopover.innerHTML = `
+      <div class="cast-popover-header">
+        <span class="inline-heading">${icon('cast')}<strong>Chromecast Status</strong></span>
+        <button type="button" id="cast-popover-close" class="micro-btn" aria-label="Close Cast status">${icon('close')}</button>
+      </div>
+      <div class="cast-popover-status">${escapeHtml(statusLine)}</div>
+      ${
+        errText && errText !== 'cancel'
+          ? `<div class="cast-popover-note">Last response: <code>${escapeHtml(errText)}</code></div>`
+          : ''
+      }
+      <ul class="cast-popover-tips">
+        <li>Ensure your phone/laptop and TV are on the <strong>same Wi-Fi network</strong>.</li>
+        <li>On Google TV / Chromecast, check <strong>Settings → Privacy → Usage &amp; diagnostics</strong> is ON.</li>
+        <li>If your TV still doesn't appear, unplug and replug TV power to refresh Cast discovery.</li>
+      </ul>
+      <div class="cast-popover-actions">
+        <button type="button" id="cast-retry-btn" class="btn btn-gold btn-sm">${icon('refresh')} Retry Scan</button>
+        <button type="button" id="cast-open-tv-btn" class="btn btn-ghost btn-sm">${icon('tv')} Open TV Window</button>
+      </div>
+    `;
+
+    document.getElementById('cast-popover-close')?.addEventListener('click', closeCastPopover);
+    document.getElementById('cast-retry-btn')?.addEventListener('click', () => {
+      window.BadSantaCast.refreshDiscovery();
+      window.BadSantaCast.requestSession().then((res) => {
+        if (res.ok) {
+          closeCastPopover();
+        } else if (!res.cancelled) {
+          renderCastPopover(res.errorCode);
+        }
+      });
+    });
+    document.getElementById('cast-open-tv-btn')?.addEventListener('click', () => {
+      closeCastPopover();
+      window.open('?view=tv', 'badsanta_tv', 'noopener');
+    });
+  }
+
+  function openCastPopover(errorNote = null) {
+    if (!castPopover || isTvMode) return;
+    ui.castPopoverOpen = true;
+    renderCastPopover(errorNote);
+    castPopover.classList.remove('hidden');
+    castBtn?.setAttribute('aria-expanded', 'true');
+  }
+
+  function renderCastButton(status) {
+    if (!castControlWrap || !castBtn || isTvMode) return;
+    if (!status || !status.available) {
+      castControlWrap.classList.add('hidden');
+      closeCastPopover();
+      return;
+    }
+
+    castControlWrap.classList.remove('hidden');
+    const visualState = status.casting ? 'CONNECTED' : status.castState || 'NOT_CONNECTED';
+    castBtn.dataset.castState = visualState;
+    castBtn.classList.remove('active', 'connecting', 'no-devices', 'ready');
+
+    if (visualState === 'CONNECTED') {
+      castBtn.classList.add('active');
+      castBtn.innerHTML = icon('castConnected');
+      castBtn.title = `Casting to ${status.deviceName || 'TV'}`;
+      castBtn.setAttribute('aria-label', `Casting to ${status.deviceName || 'TV'}`);
+    } else if (visualState === 'CONNECTING') {
+      castBtn.classList.add('connecting');
+      castBtn.innerHTML = icon('cast');
+      castBtn.title = 'Connecting to TV…';
+      castBtn.setAttribute('aria-label', 'Connecting to TV');
+    } else if (visualState === 'NO_DEVICES_AVAILABLE') {
+      castBtn.classList.add('no-devices');
+      castBtn.innerHTML = `${icon('cast')}<span class="cast-amber-dot" aria-hidden="true"></span>`;
+      castBtn.title = 'Cast to TV (No TVs detected yet — tap to scan)';
+      castBtn.setAttribute('aria-label', 'Cast to TV — no TVs detected yet');
+    } else {
+      castBtn.classList.add('ready');
+      castBtn.innerHTML = icon('cast');
+      castBtn.title = 'Cast to TV';
+      castBtn.setAttribute('aria-label', 'Cast to TV');
+    }
+
+    if (ui.castPopoverOpen) {
+      if (visualState === 'CONNECTED') {
+        closeCastPopover();
+      } else {
+        renderCastPopover();
+      }
+    }
+  }
+
+  if (!isTvMode) {
+    castBtn?.addEventListener('click', () => {
+      if (!window.BadSantaCast) return;
+      if (ui.castPopoverOpen) {
+        closeCastPopover();
+        return;
+      }
+      // Call requestSession synchronously inside user gesture to trigger active Cast scan/dialog
+      window.BadSantaCast.requestSession().then((res) => {
+        if (res.ok) {
+          closeCastPopover();
+          return;
+        }
+        if (!res.cancelled) {
+          openCastPopover(res.errorCode);
+        }
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!ui.castPopoverOpen || !castControlWrap) return;
+      if (!castControlWrap.contains(e.target)) {
+        closeCastPopover();
+      }
+    });
+
+    let wasCasting = false;
 
     if (window.BadSantaCast) {
       window.BadSantaCast.setStateProvider(() => ({
         rawState: ui.rawState,
         theme: ui.theme,
-        soundEnabled: window.BadSantaSound?.isEnabled() ?? true
+        soundEnabled: window.BadSantaSound?.isEnabled() ?? true,
+        music: window.BadSantaMusic?.getSyncState ? window.BadSantaMusic.getSyncState() : null
       }));
+
+      window.BadSantaCast.subscribeMusicStatus?.((musicStatus) => {
+        window.BadSantaMusic?.applyRemoteStatus?.(musicStatus);
+      });
+
       window.BadSantaCast.subscribe((status) => {
-        if (!castStatusPill) return;
-        castStatusPill.classList.toggle('hidden', !status.casting);
-        if (castStatusText && status.casting) {
-          const shortName =
-            status.deviceName && status.deviceName.length <= 22
-              ? `Casting: ${status.deviceName}`
-              : 'Casting to TV';
-          castStatusText.textContent = shortName;
+        renderCastButton(status);
+
+        if (castStatusPill) {
+          castStatusPill.classList.toggle('hidden', !status.casting);
+          if (castStatusText && status.casting) {
+            const shortName =
+              status.deviceName && status.deviceName.length <= 22
+                ? `Casting: ${status.deviceName}`
+                : 'Casting to TV';
+            castStatusText.textContent = shortName;
+          }
+        }
+
+        if (status.casting && !wasCasting) {
+          wasCasting = true;
+          closeCastPopover();
+          if (window.BadSantaMusic?.setRemoteMode) {
+            const musicSnap = window.BadSantaMusic.setRemoteMode(true, {
+              onCommand: (cmd) => window.BadSantaCast.sendMusicState(cmd)
+            });
+            if (musicSnap) {
+              window.BadSantaCast.sendMusicState(musicSnap);
+            }
+          }
+          if (musicModal && !musicModal.classList.contains('hidden')) {
+            renderMusicPlayer();
+          }
+        } else if (!status.casting && wasCasting) {
+          wasCasting = false;
+          if (window.BadSantaMusic?.setRemoteMode) {
+            window.BadSantaMusic.setRemoteMode(false);
+          }
+          if (musicModal && !musicModal.classList.contains('hidden')) {
+            renderMusicPlayer();
+          }
         }
       });
     }
@@ -1695,6 +2020,9 @@
       applyTheme(themeId, { broadcast: Boolean(opts.broadcast) });
     },
     setTvStatus,
+    updateTvMusicBadge,
+    openMusicModal,
+    openCastPopover,
     getState() {
       return { rawState: ui.rawState, view: ui.view, theme: ui.theme };
     }

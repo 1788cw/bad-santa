@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const Engine = require('../engine');
+const Icons = require('../icons');
+const JazzEngine = require('../jazz-engine');
+const JazzCharts = require('../jazz-charts');
 const CastSender = require('../cast-sender');
 const CastReceiver = require('../cast-receiver');
 
@@ -229,18 +232,30 @@ test('cast-receiver.html, index.html, and Dockerfile are wired consistently for 
   );
   assert.match(receiverHtml, /cast-receiver\.js/, 'cast-receiver.html must load cast-receiver.js');
   assert.match(receiverHtml, /BAD_SANTA_CAST_RECEIVER\s*=\s*true/);
-  assert.doesNotMatch(
-    receiverHtml,
-    /jazz-charts\.js|jazz-engine\.js|music\.js/,
-    'cast-receiver.html must not load heavy Jazz Quartet music engine'
-  );
+  assert.match(receiverHtml, /BAD_SANTA_CAST_LIGHT_AUDIO\s*=\s*true/, 'cast-receiver.html must enable light audio mode');
+  assert.match(receiverHtml, /jazz-charts\.js/, 'cast-receiver.html must load jazz-charts.js');
+  assert.match(receiverHtml, /jazz-engine\.js/, 'cast-receiver.html must load jazz-engine.js');
+  assert.match(receiverHtml, /music\.js/, 'cast-receiver.html must load music.js');
+  assert.match(receiverHtml, /id="pill-music"/, 'cast-receiver.html must include Now Playing pill');
 
-  assert.match(indexHtml, /<google-cast-launcher\b/, 'index.html must include <google-cast-launcher>');
+  assert.doesNotMatch(
+    indexHtml,
+    /<google-cast-launcher\b/,
+    'index.html must replace <google-cast-launcher> with custom state-aware #cast-btn'
+  );
+  assert.match(indexHtml, /id="cast-btn"/, 'index.html must include custom #cast-btn');
+  assert.match(indexHtml, /id="cast-popover"/, 'index.html must include #cast-popover');
   assert.match(indexHtml, /cast-sender\.js/, 'index.html must load cast-sender.js');
+
+  assert.ok(Icons.SVGS.cast && Icons.SVGS.cast.includes('<svg'), 'icons.js must export cast SVG icon');
+  assert.ok(Icons.SVGS.castConnected && Icons.SVGS.castConnected.includes('<svg'), 'icons.js must export castConnected SVG icon');
 
   assert.match(dockerfile, /cast-receiver\.html/);
   assert.match(dockerfile, /cast-receiver\.js/);
   assert.match(dockerfile, /cast-sender\.js/);
+  assert.match(dockerfile, /jazz-charts\.js/);
+  assert.match(dockerfile, /jazz-engine\.js/);
+  assert.match(dockerfile, /music\.js/);
 });
 
 test('isCastDeviceEnvironment detects Chromecast/Google TV user agents and guards desktop browsers', () => {
@@ -340,6 +355,344 @@ test('startCastReceiver registers CAF namespace, disableIdleTimeout, and sender 
     // Explicit disconnect by sender stops receiver cleanly
     eventListeners.get('SENDER_DISCONNECTED')({ reason: 'REQUESTED_BY_SENDER' });
     assert.equal(stopped, true);
+  } finally {
+    global.window = prevWindow;
+  }
+});
+
+test('music sync message formatting, sync_state music field, and receiver music dispatch', () => {
+  const msg = CastSender.buildMusicMessage({
+    playing: true,
+    trackIndex: 4.9,
+    volume: 1.5,
+    shuffle: 1
+  });
+  assert.deepEqual(msg, {
+    type: 'music',
+    playing: true,
+    trackIndex: 4,
+    volume: 1,
+    shuffle: true
+  });
+
+  const state = Engine.startGame(Engine.createInitialState(), { playerCount: 6 });
+  const syncPayload = CastSender.buildCastPayload(state, {
+    theme: 'evergreen',
+    soundEnabled: true,
+    music: { playing: true, trackIndex: 2, volume: 0.42, shuffle: false }
+  });
+  assert.deepEqual(syncPayload.music, {
+    playing: true,
+    trackIndex: 2,
+    volume: 0.42,
+    shuffle: false
+  });
+
+  const appliedMusic = [];
+  const deps = {
+    applyState() {},
+    applyTheme() {},
+    setStatus() {},
+    applyMusic(cmd) {
+      appliedMusic.push(cmd);
+    }
+  };
+
+  // sync_state with embedded music applies music state
+  const rSync = CastReceiver.handleReceiverMessage(syncPayload, deps);
+  assert.equal(rSync.handled, true);
+  assert.equal(rSync.musicApplied, true);
+  assert.deepEqual(appliedMusic[0], {
+    playing: true,
+    trackIndex: 2,
+    volume: 0.42,
+    shuffle: false
+  });
+
+  // dedicated music message
+  const rMusic = CastReceiver.handleReceiverMessage(
+    { type: 'music', playing: false, trackIndex: 7, volume: 0.25, shuffle: true },
+    deps
+  );
+  assert.equal(rMusic.handled, true);
+  assert.equal(rMusic.type, 'music');
+  assert.equal(rMusic.musicApplied, true);
+  assert.deepEqual(appliedMusic[1], {
+    playing: false,
+    trackIndex: 7,
+    volume: 0.25,
+    shuffle: true
+  });
+
+  // throwing applyMusic (e.g. suspended AudioContext) is caught safely
+  const rErr = CastReceiver.handleReceiverMessage(
+    { type: 'music', playing: true, trackIndex: 0, volume: 0.5, shuffle: false },
+    {
+      applyMusic() {
+        throw new Error('AudioContext suspended');
+      }
+    }
+  );
+  assert.equal(rErr.handled, true);
+  assert.equal(rErr.musicApplied, false);
+});
+
+test('jazz-engine.js Light Audio Mode bypasses ConvolverNode and relaxes lookahead timing', () => {
+  const prevAudioCtx = global.AudioContext;
+  const stats = { convolvers: 0, delays: 0 };
+
+  function makeParam(initial = 0) {
+    return {
+      value: initial,
+      setValueAtTime() {},
+      linearRampToValueAtTime() {},
+      exponentialRampToValueAtTime() {},
+      cancelScheduledValues() {}
+    };
+  }
+
+  class MockAudioContext {
+    constructor() {
+      this.sampleRate = 44100;
+      this.currentTime = 0;
+      this.state = 'suspended';
+      this.destination = {};
+    }
+    resume() {
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    close() {
+      return Promise.resolve();
+    }
+    createGain() {
+      return { gain: makeParam(1), connect() {} };
+    }
+    createDynamicsCompressor() {
+      return {
+        threshold: makeParam(-16),
+        knee: makeParam(18),
+        ratio: makeParam(3.5),
+        attack: makeParam(0.008),
+        release: makeParam(0.18),
+        connect() {}
+      };
+    }
+    createBiquadFilter() {
+      return { type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1), connect() {} };
+    }
+    createDelay() {
+      stats.delays += 1;
+      return { delayTime: makeParam(0), connect() {} };
+    }
+    createConvolver() {
+      stats.convolvers += 1;
+      return { buffer: null, connect() {} };
+    }
+    createBuffer(channels, length) {
+      const data = new Float32Array(length);
+      return { getChannelData: () => data };
+    }
+    createBufferSource() {
+      return { buffer: null, connect() {}, start() {}, stop() {} };
+    }
+    createOscillator() {
+      return { type: 'sine', frequency: makeParam(440), detune: makeParam(0), connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  global.AudioContext = MockAudioContext;
+  try {
+    // 1. Light Audio Mode: bypasses ConvolverNode, uses 50ms / 0.24s lookahead
+    JazzEngine.resetAudioGraph();
+    JazzEngine.setLightAudioMode(true);
+    const lightCfg = JazzEngine.getAudioConfig();
+    assert.equal(lightCfg.lightAudioMode, true);
+    assert.equal(lightCfg.useConvolver, false);
+    assert.equal(lightCfg.lookaheadMs, 50);
+    assert.equal(lightCfg.scheduleAheadSec, 0.24);
+
+    JazzEngine.loadChart(JazzCharts.JAZZ_CHARTS[0], true);
+    JazzEngine.stop();
+    assert.equal(stats.convolvers, 0, 'Light audio mode must bypass ConvolverNode');
+    assert.equal(stats.delays, 1, 'Light audio mode should use lightweight room delay');
+
+    // 2. Normal desktop mode: uses full ConvolverNode & 30ms / 0.16s lookahead
+    JazzEngine.resetAudioGraph();
+    JazzEngine.setLightAudioMode(false);
+    const normalCfg = JazzEngine.getAudioConfig();
+    assert.equal(normalCfg.lightAudioMode, false);
+    assert.equal(normalCfg.useConvolver, true);
+    assert.equal(normalCfg.lookaheadMs, 30);
+    assert.equal(normalCfg.scheduleAheadSec, 0.16);
+
+    JazzEngine.loadChart(JazzCharts.JAZZ_CHARTS[0], true);
+    JazzEngine.stop();
+    assert.equal(stats.convolvers, 1, 'Desktop mode must preserve rich ConvolverNode reverb');
+  } finally {
+    JazzEngine.resetAudioGraph();
+    JazzEngine.setLightAudioMode(null);
+    global.AudioContext = prevAudioCtx;
+  }
+});
+
+test('TV gift grid tier mapping covers 1-30+ gifts cleanly', () => {
+  assert.deepEqual(Engine.getTvGiftGridLayout(1), { tier: 'xl', cols: 4, rows: 1 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(4), { tier: 'xl', cols: 4, rows: 1 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(6), { tier: 'xl', cols: 4, rows: 2 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(8), { tier: 'xl', cols: 4, rows: 2 });
+
+  assert.deepEqual(Engine.getTvGiftGridLayout(9), { tier: 'lg', cols: 5, rows: 3 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(15), { tier: 'lg', cols: 5, rows: 3 });
+
+  assert.deepEqual(Engine.getTvGiftGridLayout(16), { tier: 'md', cols: 5, rows: 4 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(20), { tier: 'md', cols: 5, rows: 4 });
+
+  assert.deepEqual(Engine.getTvGiftGridLayout(21), { tier: 'sm', cols: 6, rows: 4 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(24), { tier: 'sm', cols: 6, rows: 4 });
+
+  assert.deepEqual(Engine.getTvGiftGridLayout(25), { tier: 'xs', cols: 6, rows: 5 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(30), { tier: 'xs', cols: 6, rows: 5 });
+
+  assert.deepEqual(Engine.getTvGiftGridLayout(31), { tier: 'mega', cols: 7, rows: 5 });
+  assert.deepEqual(Engine.getTvGiftGridLayout(40), { tier: 'mega', cols: 8, rows: 5 });
+});
+
+test('BadSantaCast binds listeners before setOptions, exposes diagnostics, requestSession, refreshDiscovery, and sendMusicState', async () => {
+  const prevWindow = global.window;
+  const callOrder = [];
+  const listeners = new Map();
+  const sentMessages = [];
+  let mockCastState = 'NO_DEVICES_AVAILABLE';
+  let mockSession = null;
+  let requestBehavior = 'no_devices_found';
+
+  const mockContext = {
+    addEventListener(type, fn) {
+      callOrder.push(`listen:${type}`);
+      listeners.set(type, fn);
+    },
+    setOptions(opts) {
+      callOrder.push(`setOptions:${opts.receiverApplicationId}`);
+    },
+    getCastState() {
+      return mockCastState;
+    },
+    getCurrentSession() {
+      return mockSession;
+    },
+    requestSession() {
+      if (requestBehavior === 'ok') return Promise.resolve();
+      if (requestBehavior === 'cancel') return Promise.reject('cancel');
+      return Promise.reject(requestBehavior);
+    }
+  };
+
+  global.window = {
+    chrome: {
+      cast: {
+        AutoJoinPolicy: { ORIGIN_SCOPED: 'origin_scoped' }
+      }
+    },
+    cast: {
+      framework: {
+        CastContext: { getInstance: () => mockContext },
+        CastContextEventType: {
+          CAST_STATE_CHANGED: 'CAST_STATE_CHANGED',
+          SESSION_STATE_CHANGED: 'SESSION_STATE_CHANGED'
+        },
+        SessionState: {
+          SESSION_STARTED: 'SESSION_STARTED',
+          SESSION_RESUMED: 'SESSION_RESUMED',
+          SESSION_ENDED: 'SESSION_ENDED'
+        }
+      }
+    }
+  };
+
+  try {
+    const ok = CastSender.initCastFramework();
+    assert.equal(ok, true);
+
+    // Listeners MUST be attached BEFORE setOptions is called
+    const setOptionsIdx = callOrder.indexOf('setOptions:86360F81');
+    const castStateIdx = callOrder.indexOf('listen:CAST_STATE_CHANGED');
+    const sessionStateIdx = callOrder.indexOf('listen:SESSION_STATE_CHANGED');
+    assert.ok(castStateIdx >= 0 && castStateIdx < setOptionsIdx, 'CAST_STATE_CHANGED must bind before setOptions');
+    assert.ok(sessionStateIdx >= 0 && sessionStateIdx < setOptionsIdx, 'SESSION_STATE_CHANGED must bind before setOptions');
+
+    const diag = CastSender.getDiagnostics();
+    assert.equal(diag.sdkState, 'ready');
+    assert.equal(diag.castState, 'NO_DEVICES_AVAILABLE');
+    assert.equal(diag.appId, '86360F81');
+
+    // requestSession rejecting with non-cancel error reports errorCode & cancelled: false
+    const failRes = await CastSender.requestSession();
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.cancelled, false);
+    assert.equal(failRes.errorCode, 'no_devices_found');
+    assert.equal(CastSender.getDiagnostics().errorReason, 'no_devices_found');
+
+    // requestSession rejecting with 'cancel' reports cancelled: true
+    requestBehavior = 'cancel';
+    const cancelRes = await CastSender.requestSession();
+    assert.equal(cancelRes.ok, false);
+    assert.equal(cancelRes.cancelled, true);
+
+    // refreshDiscovery updates castState
+    mockCastState = 'NOT_CONNECTED';
+    const refreshed = CastSender.refreshDiscovery();
+    assert.equal(refreshed.castState, 'NOT_CONNECTED');
+
+    // Simulate session connected -> sendMusicState & incoming music_status
+    let sessionMsgListener = null;
+    mockSession = {
+      getSessionId: () => 'sess-1',
+      getCastDevice: () => ({ friendlyName: 'Living Room TV' }),
+      addMessageListener(_ns, fn) {
+        sessionMsgListener = fn;
+      },
+      sendMessage(ns, msg) {
+        sentMessages.push({ ns, msg });
+        return Promise.resolve();
+      }
+    };
+    mockCastState = 'CONNECTED';
+    listeners.get('SESSION_STATE_CHANGED')({
+      sessionState: 'SESSION_STARTED',
+      session: mockSession
+    });
+
+    assert.equal(CastSender.isCasting(), true);
+    assert.equal(CastSender.getDiagnostics().deviceName, 'Living Room TV');
+
+    const musicSent = await CastSender.sendMusicState({
+      playing: true,
+      trackIndex: 3,
+      volume: 0.5,
+      shuffle: true
+    });
+    assert.equal(musicSent, true);
+    assert.deepEqual(sentMessages.at(-1), {
+      ns: CastSender.CAST_NAMESPACE,
+      msg: { type: 'music', playing: true, trackIndex: 3, volume: 0.5, shuffle: true }
+    });
+
+    // Receiver sends music_status -> forwarded to subscribeMusicStatus
+    const receivedStatuses = [];
+    const unsub = CastSender.subscribeMusicStatus((st) => receivedStatuses.push(st));
+    sessionMsgListener(CastSender.CAST_NAMESPACE, JSON.stringify({
+      type: 'music_status',
+      playing: true,
+      trackIndex: 4,
+      title: 'Winter Wonderland'
+    }));
+    unsub();
+    assert.deepEqual(receivedStatuses, [{ playing: true, trackIndex: 4, title: 'Winter Wonderland' }]);
+
+    // Clean disconnect
+    listeners.get('SESSION_STATE_CHANGED')({ sessionState: 'SESSION_ENDED' });
+    assert.equal(CastSender.isCasting(), false);
   } finally {
     global.window = prevWindow;
   }

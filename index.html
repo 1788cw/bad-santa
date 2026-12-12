@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bad Santa — Live Party Tracker</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><path d='M10 25C11.5 13 21 7 32 9.5C37 10.7 40 14.5 41 19' fill='%23d62839'/><circle cx='40.5' cy='19.5' r='4.5' fill='%23fff8eb'/><rect x='6' y='22' width='32' height='7' rx='3.5' fill='%23fff8eb'/><rect x='10.5' y='29' width='10' height='6' rx='2.5' fill='%2313191d' stroke='%23f4c542' stroke-width='1.5'/><rect x='23.5' y='29' width='10' height='6' rx='2.5' fill='%2313191d' stroke='%23f4c542' stroke-width='1.5'/></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
   <script>
     if (window.BAD_SANTA_TV_MODE || new URLSearchParams(window.location.search).get('view') === 'tv') {
       window.BAD_SANTA_TV_MODE = true;
@@ -31,6 +31,7 @@
       <div id="game-header-pills" class="header-pills hidden">
         <span id="pill-progress" class="pill pill-gold"></span>
         <span id="pill-rule" class="pill pill-muted"></span>
+        <span id="pill-music" class="pill pill-music hidden"></span>
       </div>
 
       <div class="topbar-actions">
@@ -43,7 +44,10 @@
           <span id="cast-status-text">Casting to TV</span>
         </span>
         <div id="theme-switcher" class="theme-switcher" role="group" aria-label="Theme selector"></div>
-        <google-cast-launcher id="cast-launcher" class="cast-launcher-btn" title="Cast to TV" aria-label="Cast to TV"></google-cast-launcher>
+        <div id="cast-control-wrap" class="cast-control-wrap hidden">
+          <button id="cast-btn" class="icon-btn cast-btn" type="button" title="Cast to TV" aria-label="Cast to TV" aria-haspopup="dialog" aria-expanded="false"></button>
+          <div id="cast-popover" class="cast-popover hidden" role="dialog" aria-label="Chromecast Status"></div>
+        </div>
         <button id="tv-view-btn" class="icon-btn" type="button" title="Open TV Display" aria-label="Open TV Display"></button>
         <button id="print-sheet-btn" class="icon-btn" type="button" title="Print number slips (1-X)" aria-label="Print number slips"></button>
         <button id="rules-btn" class="icon-btn" type="button" title="Rules (?)" aria-label="Rules"></button>
@@ -140,13 +144,13 @@
     </div>
   </div>
 
-  <script src="./icons.js?v=7"></script>
-  <script src="./engine.js?v=7"></script>
-  <script src="./jazz-charts.js?v=7"></script>
-  <script src="./jazz-engine.js?v=7"></script>
-  <script src="./music.js?v=7"></script>
-  <script src="./sound.js?v=7"></script>
-  <script src="./cast-sender.js?v=7"></script>
-  <script src="./app.js?v=7"></script>
+  <script src="./icons.js?v=8"></script>
+  <script src="./engine.js?v=8"></script>
+  <script src="./jazz-charts.js?v=8"></script>
+  <script src="./jazz-engine.js?v=8"></script>
+  <script src="./music.js?v=8"></script>
+  <script src="./sound.js?v=8"></script>
+  <script src="./cast-sender.js?v=8"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

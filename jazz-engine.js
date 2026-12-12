@@ -15,15 +15,38 @@
     'Quartet Jam',
     'Head Out'
   ];
-  const LOOKAHEAD_MS = 30;
-  const SCHEDULE_AHEAD_SEC = 0.16;
+  const NORMAL_LOOKAHEAD_MS = 30;
+  const NORMAL_SCHEDULE_AHEAD_SEC = 0.16;
+  const LIGHT_LOOKAHEAD_MS = 50;
+  const LIGHT_SCHEDULE_AHEAD_SEC = 0.24;
 
+  let lightAudioOverride = null;
   let ctx = null;
   let masterGain = null;
   let dryGain = null;
   let reverbGain = null;
   let reverbNode = null;
   let noiseBuffer = null;
+
+  function isLightAudioMode() {
+    if (typeof lightAudioOverride === 'boolean') return lightAudioOverride;
+    return Boolean(globalScope.BAD_SANTA_CAST_LIGHT_AUDIO);
+  }
+
+  function setLightAudioMode(enabled) {
+    lightAudioOverride = enabled === null || enabled === undefined ? null : Boolean(enabled);
+    return isLightAudioMode();
+  }
+
+  function getAudioConfig() {
+    const light = isLightAudioMode();
+    return {
+      lightAudioMode: light,
+      useConvolver: !light,
+      lookaheadMs: light ? LIGHT_LOOKAHEAD_MS : NORMAL_LOOKAHEAD_MS,
+      scheduleAheadSec: light ? LIGHT_SCHEDULE_AHEAD_SEC : NORMAL_SCHEDULE_AHEAD_SEC
+    };
+  }
 
   let currentChart = null;
   let generatedVibesSolo = [];
@@ -49,40 +72,72 @@
   function ensureAudio() {
     const AudioCtx = globalScope.AudioContext || globalScope.webkitAudioContext;
     if (!AudioCtx) return null;
-    if (!ctx) {
-      ctx = new AudioCtx();
+    try {
+      if (!ctx) {
+        const light = isLightAudioMode();
+        ctx = new AudioCtx();
 
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -16;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 3.5;
-      compressor.attack.value = 0.008;
-      compressor.release.value = 0.18;
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -16;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 3.5;
+        compressor.attack.value = 0.008;
+        compressor.release.value = 0.18;
 
-      masterGain = ctx.createGain();
-      masterGain.gain.value = effectiveGain();
+        masterGain = ctx.createGain();
+        masterGain.gain.value = effectiveGain();
 
-      dryGain = ctx.createGain();
-      dryGain.gain.value = 0.85;
+        dryGain = ctx.createGain();
+        dryGain.gain.value = light ? 0.90 : 0.85;
+        dryGain.connect(compressor);
 
-      reverbGain = ctx.createGain();
-      reverbGain.gain.value = 0.26;
+        if (light) {
+          // Chromecast-safe lightweight warm room ambience (bypasses 1.45s stereo ConvolverNode)
+          if (typeof ctx.createDelay === 'function' && typeof ctx.createBiquadFilter === 'function') {
+            const roomDelay = ctx.createDelay(0.1);
+            roomDelay.delayTime.value = 0.038;
+            const roomFilter = ctx.createBiquadFilter();
+            roomFilter.type = 'lowpass';
+            roomFilter.frequency.value = 1550;
+            reverbGain = ctx.createGain();
+            reverbGain.gain.value = 0.14;
+            roomDelay.connect(roomFilter);
+            roomFilter.connect(reverbGain);
+            reverbGain.connect(compressor);
+            reverbNode = roomDelay;
+          } else {
+            dryGain.gain.value = 0.95;
+            reverbGain = null;
+            reverbNode = null;
+          }
+        } else {
+          reverbGain = ctx.createGain();
+          reverbGain.gain.value = 0.26;
 
-      reverbNode = ctx.createConvolver();
-      reverbNode.buffer = buildWarmRoomIR(ctx, 1.45);
+          reverbNode = ctx.createConvolver();
+          reverbNode.buffer = buildWarmRoomIR(ctx, 1.45);
 
-      dryGain.connect(compressor);
-      reverbNode.connect(reverbGain);
-      reverbGain.connect(compressor);
-      compressor.connect(masterGain);
-      masterGain.connect(ctx.destination);
+          reverbNode.connect(reverbGain);
+          reverbGain.connect(compressor);
+        }
 
-      noiseBuffer = buildNoiseBuffer(ctx, 1.5);
+        compressor.connect(masterGain);
+        masterGain.connect(ctx.destination);
+
+        noiseBuffer = buildNoiseBuffer(ctx, light ? 0.75 : 1.5);
+      }
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        try {
+          const res = ctx.resume();
+          if (res && typeof res.catch === 'function') res.catch(() => {});
+        } catch {
+          // ignore suspended AudioContext errors
+        }
+      }
+      return ctx;
+    } catch {
+      return null;
     }
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    return ctx;
   }
 
   function buildNoiseBuffer(audioCtx, seconds) {
@@ -622,7 +677,8 @@
       return;
     }
 
-    const horizonBeat = Math.min(total, nowBeat + SCHEDULE_AHEAD_SEC / spb);
+    const { scheduleAheadSec } = getAudioConfig();
+    const horizonBeat = Math.min(total, nowBeat + scheduleAheadSec / spb);
     const winStart = lastScheduledBeat;
     const winEnd = horizonBeat;
 
@@ -896,9 +952,10 @@
     playing = true;
     applyGainSmooth(0.05);
 
+    const { lookaheadMs } = getAudioConfig();
     if (schedulerTimer) clearInterval(schedulerTimer);
     scheduleTick();
-    schedulerTimer = setInterval(scheduleTick, LOOKAHEAD_MS);
+    schedulerTimer = setInterval(scheduleTick, lookaheadMs);
 
     if (typeof onStateChange === 'function') {
       onStateChange('state');
@@ -973,6 +1030,24 @@
     onTrackEnded = onEnded || null;
   }
 
+  function resetAudioGraph() {
+    stopInternal(false);
+    if (ctx && typeof ctx.close === 'function') {
+      try {
+        const res = ctx.close();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+    ctx = null;
+    masterGain = null;
+    dryGain = null;
+    reverbGain = null;
+    reverbNode = null;
+    noiseBuffer = null;
+  }
+
   const BadSantaJazzEngine = {
     loadChart,
     play,
@@ -984,6 +1059,10 @@
     getProgress,
     estimateTrackSeconds,
     setCallbacks,
+    setLightAudioMode,
+    isLightAudioMode,
+    getAudioConfig,
+    resetAudioGraph,
     isPlaying: () => playing,
     CHORUSES_PER_TRACK
   };

@@ -383,6 +383,21 @@
       <path d="M8 20.5H16M12 17.5V20.5"/>
     </svg>`,
 
+    cast: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 16.5A4.5 4.5 0 0 1 6.5 21"/>
+      <path d="M2 12.5A8.5 8.5 0 0 1 10.5 21"/>
+      <circle cx="2.5" cy="20.5" r="1.2" fill="currentColor" stroke="none"/>
+      <path d="M2 8.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+    </svg>`,
+
+    castConnected: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 7h14v10h-5.5A10.5 10.5 0 0 0 5 8.5V7Z" fill="currentColor" fill-opacity="0.34" stroke="none"/>
+      <path d="M2 16.5A4.5 4.5 0 0 1 6.5 21"/>
+      <path d="M2 12.5A8.5 8.5 0 0 1 10.5 21"/>
+      <circle cx="2.5" cy="20.5" r="1.3" fill="currentColor" stroke="none"/>
+      <path d="M2 8.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+    </svg>`,
+
     // ==================== FESTIVE CORNER & BORDER ORNAMENTS ====================
     mistletoeCorner: `<svg viewBox="0 0 110 110" fill="none" xmlns="http://www.w3.org/2000/svg">
       <!-- Sweeping evergreen bough -->

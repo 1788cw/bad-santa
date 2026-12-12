@@ -569,6 +569,27 @@
     };
   }
 
+  function getTvGiftGridLayout(giftCount) {
+    const count = Math.max(0, Math.trunc(Number(giftCount) || 0));
+    if (count <= 8) {
+      return { tier: 'xl', cols: 4, rows: count <= 4 ? 1 : 2 };
+    }
+    if (count <= 15) {
+      return { tier: 'lg', cols: 5, rows: 3 };
+    }
+    if (count <= 20) {
+      return { tier: 'md', cols: 5, rows: 4 };
+    }
+    if (count <= 24) {
+      return { tier: 'sm', cols: 6, rows: 4 };
+    }
+    if (count <= 30) {
+      return { tier: 'xs', cols: 6, rows: 5 };
+    }
+    const cols = count <= 35 ? 7 : 8;
+    return { tier: 'mega', cols, rows: Math.ceil(count / cols) };
+  }
+
   const BadSantaEngine = {
     GIFT_ICON_IDS,
     DEFAULT_SETTINGS,
@@ -582,7 +603,8 @@
     undoLastAction,
     getEligibleStealGiftIds,
     computeAwards,
-    serializeState
+    serializeState,
+    getTvGiftGridLayout
   };
 
   if (typeof module !== 'undefined' && module.exports) {

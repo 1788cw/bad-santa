@@ -79,6 +79,33 @@
     };
   }
 
+  function normalizeMusicState(music) {
+    if (!music || typeof music !== 'object') return null;
+    const rawVol = Number(music.volume);
+    const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.35;
+    const rawIdx = Number(music.trackIndex);
+    const trackIndex = Number.isFinite(rawIdx) ? Math.max(0, Math.trunc(rawIdx)) : 0;
+    return {
+      playing: Boolean(music.playing),
+      trackIndex,
+      volume: Number(volume.toFixed(3)),
+      shuffle: Boolean(music.shuffle)
+    };
+  }
+
+  function buildMusicMessage(music) {
+    const normalized = normalizeMusicState(music || {}) || {
+      playing: false,
+      trackIndex: 0,
+      volume: 0.35,
+      shuffle: false
+    };
+    return {
+      type: 'music',
+      ...normalized
+    };
+  }
+
   /**
    * Build a Chromecast-safe sync_state payload strictly under maxBytes (default 58,000 bytes,
    * safely below Chromecast's 64 KB custom message cap).
@@ -99,6 +126,11 @@
       soundEnabled: opts.soundEnabled !== undefined ? Boolean(opts.soundEnabled) : true,
       sentAt: Number.isFinite(opts.sentAt) ? opts.sentAt : Date.now()
     };
+
+    const normalizedMusic = normalizeMusicState(opts.music);
+    if (normalizedMusic) {
+      payload.music = normalizedMusic;
+    }
 
     if (!sanitized) return payload;
 
@@ -137,20 +169,39 @@
 
   // ==================== BROWSER CAST SENDER RUNTIME ====================
   let sdkAvailable = false;
+  let sdkState = 'idle'; // 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
+  let errorReason = null;
   let casting = false;
   let castState = 'NO_DEVICES_AVAILABLE';
   let deviceName = '';
   let activeSession = null;
   let boundSessionId = null;
+  let boundContext = null;
   let stateProvider = null;
   const listeners = new Set();
+  const musicStatusListeners = new Set();
+
+  function getDiagnostics() {
+    return {
+      sdkState,
+      castState,
+      deviceName,
+      appId: CAST_APP_ID,
+      errorReason,
+      available: sdkAvailable,
+      casting
+    };
+  }
 
   function getStatus() {
     return {
       available: sdkAvailable,
+      sdkState,
       casting,
       castState,
-      deviceName
+      deviceName,
+      appId: CAST_APP_ID,
+      errorReason
     };
   }
 
@@ -191,6 +242,7 @@
       const payload = buildCastPayload(snapshot.rawState, {
         theme: snapshot.theme,
         soundEnabled: snapshot.soundEnabled,
+        music: snapshot.music || null,
         highlightEvent: highlightEvent !== undefined ? highlightEvent : null,
         sfx
       });
@@ -212,6 +264,19 @@
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'request_state') {
       pushCurrentState({ sfx: null, highlightEvent: null });
+    } else if (msg.type === 'music_status') {
+      const status = {
+        playing: Boolean(msg.playing),
+        trackIndex: Number.isFinite(Number(msg.trackIndex)) ? Math.max(0, Math.trunc(Number(msg.trackIndex))) : 0,
+        title: typeof msg.title === 'string' ? msg.title : ''
+      };
+      for (const fn of musicStatusListeners) {
+        try {
+          fn(status);
+        } catch {
+          // ignore listener errors
+        }
+      }
     }
   }
 
@@ -226,6 +291,7 @@
     }
 
     casting = true;
+    errorReason = null;
     try {
       const dev = typeof session.getCastDevice === 'function' ? session.getCastDevice() : null;
       deviceName = dev && dev.friendlyName ? String(dev.friendlyName) : 'TV';
@@ -249,33 +315,61 @@
 
   function initCastFramework() {
     if (typeof window === 'undefined' || !window.cast || !window.cast.framework || !window.chrome?.cast) {
+      sdkAvailable = false;
+      sdkState = 'unavailable';
+      errorReason = 'cast_framework_missing';
+      notifyListeners();
       return false;
     }
     try {
       const CastContext = window.cast.framework.CastContext;
       const context = CastContext.getInstance();
+      const EventType = window.cast.framework.CastContextEventType || {};
+      const SessionState = window.cast.framework.SessionState || {};
+
+      // Attach listeners BEFORE setOptions so synchronous initial state transitions are never missed
+      if (boundContext !== context && typeof context.addEventListener === 'function') {
+        if (EventType.CAST_STATE_CHANGED) {
+          context.addEventListener(EventType.CAST_STATE_CHANGED, (event) => {
+            castState = (event && event.castState) || castState;
+            if (castState === 'CONNECTED') {
+              const cur = context.getCurrentSession ? context.getCurrentSession() : null;
+              if (cur && !casting) {
+                attachSession(cur);
+                return;
+              }
+            }
+            notifyListeners();
+          });
+        }
+
+        if (EventType.SESSION_STATE_CHANGED) {
+          context.addEventListener(EventType.SESSION_STATE_CHANGED, (event) => {
+            const state = event && event.sessionState;
+            if (state === SessionState.SESSION_STARTED || state === SessionState.SESSION_RESUMED) {
+              attachSession((event && event.session) || (context.getCurrentSession ? context.getCurrentSession() : null));
+            } else if (state === SessionState.SESSION_ENDED) {
+              attachSession(null);
+            }
+          });
+        }
+        boundContext = context;
+      }
+
+      const autoJoinPolicy =
+        window.chrome.cast.AutoJoinPolicy && window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+          ? window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+          : 'origin_scoped';
+
       context.setOptions({
         receiverApplicationId: CAST_APP_ID,
-        autoJoinPolicy: window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+        autoJoinPolicy
       });
 
       sdkAvailable = true;
+      sdkState = 'ready';
+      errorReason = null;
       castState = context.getCastState ? context.getCastState() : 'NOT_CONNECTED';
-
-      context.addEventListener(window.cast.framework.CastContextEventType.CAST_STATE_CHANGED, (event) => {
-        castState = event.castState || castState;
-        notifyListeners();
-      });
-
-      context.addEventListener(window.cast.framework.CastContextEventType.SESSION_STATE_CHANGED, (event) => {
-        const SessionState = window.cast.framework.SessionState;
-        const state = event.sessionState;
-        if (state === SessionState.SESSION_STARTED || state === SessionState.SESSION_RESUMED) {
-          attachSession(event.session || context.getCurrentSession());
-        } else if (state === SessionState.SESSION_ENDED) {
-          attachSession(null);
-        }
-      });
 
       const existing = context.getCurrentSession ? context.getCurrentSession() : null;
       if (existing) {
@@ -284,9 +378,97 @@
         notifyListeners();
       }
       return true;
-    } catch {
+    } catch (err) {
+      sdkAvailable = false;
+      sdkState = 'error';
+      errorReason = err && err.message ? String(err.message) : 'init_failed';
+      notifyListeners();
       return false;
     }
+  }
+
+  function requestSession() {
+    if (typeof window === 'undefined' || !sdkAvailable || !window.cast?.framework?.CastContext) {
+      return Promise.resolve({
+        ok: false,
+        cancelled: false,
+        errorCode: errorReason || 'cast_unavailable'
+      });
+    }
+    try {
+      const context = window.cast.framework.CastContext.getInstance();
+      if (typeof context.requestSession !== 'function') {
+        return Promise.resolve({
+          ok: false,
+          cancelled: false,
+          errorCode: 'request_session_unsupported'
+        });
+      }
+      const p = context.requestSession();
+      return Promise.resolve(p).then(
+        () => {
+          errorReason = null;
+          const cur = context.getCurrentSession ? context.getCurrentSession() : null;
+          if (cur && !casting) {
+            attachSession(cur);
+          } else {
+            castState = context.getCastState ? context.getCastState() : castState;
+            notifyListeners();
+          }
+          return { ok: true, cancelled: false, errorCode: null };
+        },
+        (err) => {
+          const code =
+            typeof err === 'string'
+              ? err
+              : err && typeof err.code === 'string'
+              ? err.code
+              : err && typeof err.message === 'string'
+              ? err.message
+              : 'session_request_failed';
+          const cancelled = code.toLowerCase() === 'cancel';
+          if (!cancelled) {
+            errorReason = code;
+          }
+          castState = context.getCastState ? context.getCastState() : castState;
+          notifyListeners();
+          return { ok: false, cancelled, errorCode: code };
+        }
+      );
+    } catch (err) {
+      const code = err && err.message ? String(err.message) : 'session_request_error';
+      errorReason = code;
+      notifyListeners();
+      return Promise.resolve({ ok: false, cancelled: false, errorCode: code });
+    }
+  }
+
+  function refreshDiscovery() {
+    if (typeof window !== 'undefined' && window.cast?.framework?.CastContext && window.chrome?.cast) {
+      try {
+        const context = window.cast.framework.CastContext.getInstance();
+        const autoJoinPolicy =
+          window.chrome.cast.AutoJoinPolicy && window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+            ? window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+            : 'origin_scoped';
+        context.setOptions({
+          receiverApplicationId: CAST_APP_ID,
+          autoJoinPolicy
+        });
+        castState = context.getCastState ? context.getCastState() : castState;
+        sdkAvailable = true;
+        sdkState = 'ready';
+        notifyListeners();
+      } catch (err) {
+        errorReason = err && err.message ? String(err.message) : 'refresh_failed';
+        notifyListeners();
+      }
+      return getDiagnostics();
+    }
+    if (sdkState !== 'loading') {
+      loadCastSenderSdk();
+    }
+    return getDiagnostics();
   }
 
   function shouldLoadCastSenderSdk() {
@@ -303,19 +485,34 @@
   }
 
   function loadCastSenderSdk() {
-    if (!shouldLoadCastSenderSdk()) return false;
+    if (!shouldLoadCastSenderSdk()) {
+      sdkAvailable = false;
+      sdkState = 'unavailable';
+      errorReason = 'unsupported_environment';
+      notifyListeners();
+      return false;
+    }
+
+    sdkState = 'loading';
+    errorReason = null;
+
     // Register __onGCastApiAvailable BEFORE injecting cast_sender.js
     const prevCallback = window.__onGCastApiAvailable;
-    window.__onGCastApiAvailable = function onGCastApiAvailable(isAvailable) {
+    window.__onGCastApiAvailable = function onGCastApiAvailable(isAvailable, reason) {
       if (typeof prevCallback === 'function') {
         try {
-          prevCallback(isAvailable);
+          prevCallback(isAvailable, reason);
         } catch {
           // ignore
         }
       }
       if (isAvailable) {
         initCastFramework();
+      } else {
+        sdkAvailable = false;
+        sdkState = 'unavailable';
+        errorReason = reason ? String(reason) : 'cast_api_unavailable';
+        notifyListeners();
       }
     };
 
@@ -331,6 +528,12 @@
     script.src = CAST_SENDER_SDK_URL;
     script.async = true;
     script.defer = true;
+    script.onerror = () => {
+      sdkAvailable = false;
+      sdkState = 'error';
+      errorReason = 'sdk_script_load_failed';
+      notifyListeners();
+    };
     document.head.appendChild(script);
     return true;
   }
@@ -340,6 +543,8 @@
     CAST_NAMESPACE,
     CAST_PAYLOAD_MAX_BYTES,
     utf8ByteLength,
+    normalizeMusicState,
+    buildMusicMessage,
     buildCastPayload,
     setStateProvider(fn) {
       stateProvider = typeof fn === 'function' ? fn : null;
@@ -351,16 +556,29 @@
       return casting && Boolean(activeSession);
     },
     getStatus,
+    getDiagnostics,
+    requestSession,
+    refreshDiscovery,
+    initCastFramework,
     subscribe(fn) {
       if (typeof fn !== 'function') return () => {};
       listeners.add(fn);
       fn(getStatus());
       return () => listeners.delete(fn);
     },
+    subscribeMusicStatus(fn) {
+      if (typeof fn !== 'function') return () => {};
+      musicStatusListeners.add(fn);
+      return () => musicStatusListeners.delete(fn);
+    },
     syncState(rawState, opts = {}) {
       if (!this.isCasting()) return Promise.resolve(false);
       const payload = buildCastPayload(rawState, opts);
       return sendRawMessage(payload);
+    },
+    sendMusicState(musicState) {
+      if (!this.isCasting()) return Promise.resolve(false);
+      return sendRawMessage(buildMusicMessage(musicState));
     },
     sendTheme(theme) {
       if (!this.isCasting() || typeof theme !== 'string') return Promise.resolve(false);

@@ -28,9 +28,29 @@
     }
   }
 
+  function safeApplyMusic(musicPayload, deps) {
+    if (!musicPayload || typeof musicPayload !== 'object') return false;
+    if (typeof deps.applyMusic !== 'function') return false;
+    try {
+      const normalized = {};
+      if (typeof musicPayload.playing === 'boolean') normalized.playing = musicPayload.playing;
+      if (typeof musicPayload.trackIndex === 'number' && Number.isFinite(musicPayload.trackIndex)) {
+        normalized.trackIndex = Math.max(0, Math.trunc(musicPayload.trackIndex));
+      }
+      if (typeof musicPayload.volume === 'number' && Number.isFinite(musicPayload.volume)) {
+        normalized.volume = Math.max(0, Math.min(1, musicPayload.volume));
+      }
+      if (typeof musicPayload.shuffle === 'boolean') normalized.shuffle = musicPayload.shuffle;
+      deps.applyMusic(normalized);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Pure, unit-testable receiver message dispatcher for urn:x-cast:com.badsanta.sync.
-   * Handles sync_state, theme, sfx, and ping payloads safely without ever throwing.
+   * Handles sync_state, theme, sfx, music, and ping payloads safely without ever throwing.
    */
   function handleReceiverMessage(rawData, deps = {}) {
     const msg = parsePayload(rawData);
@@ -73,6 +93,11 @@
         }
       }
 
+      let musicApplied = false;
+      if (msg.music && typeof msg.music === 'object') {
+        musicApplied = safeApplyMusic(msg.music, deps);
+      }
+
       if (typeof deps.setStatus === 'function') {
         try {
           const label = normalizedState.phase === 'setup' ? 'Connected — Waiting for host…' : 'Live on TV';
@@ -87,7 +112,12 @@
         sfxPlayed = safePlaySfx(msg.sfx, deps);
       }
 
-      return { handled: true, type: 'sync_state', sfxPlayed };
+      return { handled: true, type: 'sync_state', sfxPlayed, musicApplied };
+    }
+
+    if (msg.type === 'music') {
+      const musicApplied = safeApplyMusic(msg, deps);
+      return { handled: true, type: 'music', musicApplied };
     }
 
     if (msg.type === 'theme') {
@@ -157,6 +187,7 @@
 
     const appBridge = window.BadSantaApp || {};
     const sound = window.BadSantaSound || {};
+    const music = window.BadSantaMusic || {};
     const context = castFramework.CastReceiverContext.getInstance();
 
     const baseDeps = customDeps || {
@@ -168,6 +199,11 @@
       applyTheme(themeId) {
         if (typeof appBridge.applyTheme === 'function') {
           appBridge.applyTheme(themeId, { broadcast: false });
+        }
+      },
+      applyMusic(musicCmd) {
+        if (typeof music.applyRemoteCommand === 'function') {
+          music.applyRemoteCommand(musicCmd);
         }
       },
       setStatus(kind, label) {
@@ -189,6 +225,23 @@
         }
       }
     };
+
+    if (typeof music.subscribe === 'function') {
+      music.subscribe((ms, reason) => {
+        if (reason !== 'track_ended') return;
+        const statusPayload = {
+          type: 'music_status',
+          playing: Boolean(ms.playing),
+          trackIndex: Number(ms.currentIndex) || 0,
+          title: ms.currentTrack?.title ? String(ms.currentTrack.title) : ''
+        };
+        try {
+          context.sendCustomMessage(CAST_NAMESPACE, undefined, statusPayload);
+        } catch {
+          // ignore send errors
+        }
+      });
+    }
 
     context.addCustomMessageListener(CAST_NAMESPACE, (event) => {
       const senderId = event && event.senderId;
